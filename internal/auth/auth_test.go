@@ -703,14 +703,14 @@ func TestGrantedAccess_RoundTrip(t *testing.T) {
 	}
 	// Bound to a specific token: the right one sees it, another does not,
 	// whatever happens to be on disk.
-	if got := LoadGrantedAccessFor(tok); got["gmail"] != AccessReadOnly {
-		t.Errorf("LoadGrantedAccessFor(matching token) = %v", got)
+	if got, scopes := LoadGrantedAccessFor(tok); got["gmail"] != AccessReadOnly || strings.Join(scopes, ",") != "scope-a,scope-b" {
+		t.Errorf("LoadGrantedAccessFor(matching token) = %v, %v", got, scopes)
 	}
-	if got := LoadGrantedAccessFor(&oauth2.Token{RefreshToken: "someone-else"}); got != nil {
-		t.Errorf("LoadGrantedAccessFor(other token) = %v, want nil", got)
+	if got, scopes := LoadGrantedAccessFor(&oauth2.Token{RefreshToken: "someone-else"}); got != nil || scopes != nil {
+		t.Errorf("LoadGrantedAccessFor(other token) = %v, %v, want nil, nil", got, scopes)
 	}
-	if got := LoadGrantedAccessFor(nil); got != nil {
-		t.Errorf("LoadGrantedAccessFor(nil) = %v, want nil", got)
+	if got, scopes := LoadGrantedAccessFor(nil); got != nil || scopes != nil {
+		t.Errorf("LoadGrantedAccessFor(nil) = %v, %v, want nil, nil", got, scopes)
 	}
 	if scopes := LoadGrantedScopes(); strings.Join(scopes, ",") != "scope-a,scope-b" {
 		t.Errorf("LoadGrantedScopes = %v", scopes)

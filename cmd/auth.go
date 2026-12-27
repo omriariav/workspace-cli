@@ -76,6 +76,9 @@ func resolveConfiguredAuthMode() (*auth.AuthModeConfig, error) {
 	)
 }
 
+// Tests replace the browser consent flow with a local grant.
+var oauthLogin = (*auth.OAuthClient).Login
+
 func runLogin(cmd *cobra.Command, args []string) error {
 	p := GetPrinter()
 
@@ -186,7 +189,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	client := auth.NewOAuthClient(clientID, clientSecret, scopes)
 
 	ctx := context.Background()
-	token, err := client.Login(ctx)
+	token, err := oauthLogin(client, ctx)
 	if err != nil {
 		return p.PrintError(err)
 	}
@@ -289,7 +292,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		"message":   "Authentication successful",
 		"expires":   token.Expiry.Format(time.RFC3339),
 		"services":  access,
-		"read_only": allReadOnly(access),
+		"read_only": allReadOnly(grantedScopes),
 	})
 }
 
@@ -314,13 +317,14 @@ func warnIfRefreshNotSaved(w io.Writer, err error) {
 }
 
 // addGrantedAccess adds the per-service access levels and the read_only
-// summary to a status result. It adds nothing when no levels are recorded.
-func addGrantedAccess(result map[string]interface{}, access map[string]string) {
-	if len(access) == 0 {
-		return
+// summary to a status result. It adds nothing when no grant is recorded.
+func addGrantedAccess(result map[string]interface{}, access map[string]string, scopes []string) {
+	if len(access) > 0 {
+		result["services"] = access
 	}
-	result["services"] = access
-	result["read_only"] = allReadOnly(access)
+	if len(access) > 0 || len(scopes) > 0 {
+		result["read_only"] = allReadOnly(scopes)
+	}
 }
 
 // existingGrantedAccess returns the access levels recorded by earlier
@@ -627,8 +631,8 @@ func mergeGrantedAccess(existing map[string]string, services []string, readOnly 
 //   - absent otherwise.
 //
 // A service whose scopes are all read-only (e.g. groups) is always
-// read-only, whatever was requested: the label reflects what the token can
-// do, so read_only: true means exactly "no write scope was granted".
+// read-only, whatever was requested. The overall read_only flag also
+// accounts for scopes outside these services.
 // notGranted lists requested services that came back with less than was
 // asked for.
 func deriveGrantedAccess(requested map[string]string, grantedScopes []string) (access map[string]string, notGranted []string) {
@@ -727,17 +731,14 @@ func grantedServiceNames(access map[string]string) []string {
 	return names
 }
 
-// allReadOnly reports whether every granted service is read-only.
-func allReadOnly(access map[string]string) bool {
-	if len(access) == 0 {
+// allReadOnly requires a recorded grant containing only known read-only
+// and identity scopes. --add can preserve scopes outside the service tables.
+func allReadOnly(grantedScopes []string) bool {
+	if len(grantedScopes) == 0 {
 		return false
 	}
-	for _, level := range access {
-		if level != auth.AccessReadOnly && level != auth.AccessPartialReadOnly {
-			return false
-		}
-	}
-	return true
+	readOnly := auth.ReadOnlyScopesForServices(auth.ValidServiceNames())
+	return len(unrequestedScopes(readOnly, grantedScopes)) == 0
 }
 
 func runLogout(cmd *cobra.Command, args []string) error {
@@ -955,7 +956,8 @@ func runStatus(cmd *cobra.Command, args []string) error {
 	// the user-info lookup below succeeds.
 	// Read for the same token the account lookup below uses, so the email
 	// and the access levels always describe one login.
-	addGrantedAccess(result, auth.LoadGrantedAccessFor(token))
+	access, scopes := auth.LoadGrantedAccessFor(token)
+	addGrantedAccess(result, access, scopes)
 
 	userInfo, err := getUserInfo(token)
 	var apiErr *googleapi.Error

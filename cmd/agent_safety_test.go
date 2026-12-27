@@ -955,9 +955,6 @@ func TestMergeGrantedAccess(t *testing.T) {
 		t.Error("mergeGrantedAccess must not mutate its input")
 	}
 
-	if !allReadOnly(map[string]string{"gmail": auth.AccessReadOnly}) || allReadOnly(existing) || allReadOnly(nil) {
-		t.Error("allReadOnly gave the wrong answer")
-	}
 	names := grantedServiceNames(map[string]string{"tasks": "full", "gmail": "full"})
 	if strings.Join(names, ",") != "gmail,tasks" {
 		t.Errorf("grantedServiceNames order = %v", names)
@@ -1013,21 +1010,89 @@ func TestMissingScopes_ComparesScopeByScope(t *testing.T) {
 	}
 }
 
+func TestAuthLogin_AddPreservesUnknownScope(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("HOME", t.TempDir())
+	viper.Set("client_id", "id")
+	viper.Set("client_secret", "secret")
+	originalLogin, originalInfo := oauthLogin, getUserInfo
+	t.Cleanup(func() {
+		viper.Set("client_id", nil)
+		viper.Set("client_secret", nil)
+		oauthLogin, getUserInfo = originalLogin, originalInfo
+	})
+
+	// --add re-requests this scope, but no service in gws accounts for it.
+	const mail = "https://mail.google.com/"
+	old := &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh"}
+	if err := auth.SaveToken(old); err != nil {
+		t.Fatal(err)
+	}
+	if err := auth.SaveGrantedAccess(nil, []string{mail}, "acct", old); err != nil {
+		t.Fatal(err)
+	}
+	getUserInfo = func(*oauth2.Token) (*oauth2api.Userinfo, error) {
+		return &oauth2api.Userinfo{Id: "acct"}, nil
+	}
+	oauthLogin = func(*auth.OAuthClient, context.Context) (*oauth2.Token, error) {
+		token := &oauth2.Token{AccessToken: "new", RefreshToken: "new-refresh"}
+		return token.WithExtra(map[string]interface{}{
+			"scope": "openid email profile https://www.googleapis.com/auth/tasks.readonly " + mail,
+		}), nil
+	}
+	login := &cobra.Command{}
+	login.Flags().Bool("add", true, "")
+	login.Flags().Bool("readonly", true, "")
+	login.Flags().String("services", "tasks", "")
+
+	check := func(name string, run func() error) {
+		t.Helper()
+		out, err := captureStdout(t, run)
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		var result struct {
+			Services map[string]string `json:"services"`
+			ReadOnly *bool             `json:"read_only"`
+		}
+		if err := json.Unmarshal([]byte(out), &result); err != nil {
+			t.Fatal(err)
+		}
+		if result.Services["tasks"] != auth.AccessReadOnly || result.ReadOnly == nil || *result.ReadOnly {
+			t.Errorf("%s: want readonly tasks and read_only=false, got %s", name, out)
+		}
+	}
+	check("login", func() error { return runLogin(login, nil) })
+	check("status", func() error { return runStatus(statusCmd, nil) })
+}
+
 func TestAddGrantedAccess(t *testing.T) {
 	// Used by `auth status` on both the success and the failed-lookup
 	// path, so the fields never depend on the user-info call.
 	result := map[string]interface{}{"authenticated": true}
-	addGrantedAccess(result, map[string]string{"gmail": auth.AccessReadOnly})
+	gmail := map[string]string{"gmail": auth.AccessReadOnly}
+	scopes := auth.ReadOnlyScopesForServices([]string{"gmail"})
+	addGrantedAccess(result, gmail, append(scopes, "openid", "email", "profile", "https://www.googleapis.com/auth/userinfo.profile"))
 	if result["read_only"] != true || result["services"] == nil {
 		t.Errorf("read-only login = %v", result)
 	}
 	result = map[string]interface{}{}
-	addGrantedAccess(result, map[string]string{"gmail": auth.AccessReadOnly, "drive": auth.AccessFull})
+	addGrantedAccess(result, map[string]string{"gmail": auth.AccessReadOnly, "drive": auth.AccessFull}, append(scopes, "https://www.googleapis.com/auth/drive"))
 	if result["read_only"] != false {
 		t.Errorf("mixed login = %v", result)
 	}
 	result = map[string]interface{}{}
-	addGrantedAccess(result, nil)
+	addGrantedAccess(result, gmail, nil)
+	if result["read_only"] != false || result["services"] == nil {
+		t.Errorf("legacy login without recorded scopes = %v", result)
+	}
+	result = map[string]interface{}{}
+	addGrantedAccess(result, nil, []string{"https://www.googleapis.com/auth/unknown.readonly"})
+	if result["read_only"] != false || result["services"] != nil {
+		t.Errorf("unknown scope without a recognized service = %v", result)
+	}
+	result = map[string]interface{}{}
+	addGrantedAccess(result, nil, nil)
 	if len(result) != 0 {
 		t.Errorf("no recorded access should add nothing: %v", result)
 	}
@@ -1419,18 +1484,18 @@ func TestDeriveGrantedAccess(t *testing.T) {
 	if seen["gmail"] != auth.AccessFull || seen["tasks"] != auth.AccessReadOnly || len(missing) != 0 {
 		t.Errorf("unrequested write scopes = %v (missing %v), want gmail full", seen, missing)
 	}
-	if allReadOnly(seen) {
+	if allReadOnly(leftover) {
 		t.Error("a token carrying gmail write scopes must not be reported read-only")
 	}
 
 	// A partial grant that includes a write scope (gmail.readonly +
 	// gmail.send, the rest unticked) is never reported as read-only.
-	partial, missing := deriveGrantedAccess(map[string]string{"gmail": auth.AccessFull, "tasks": auth.AccessReadOnly},
-		[]string{pfx + "userinfo.email", pfx + "gmail.readonly", pfx + "gmail.send", pfx + "tasks.readonly"})
+	partialScopes := []string{pfx + "userinfo.email", pfx + "gmail.readonly", pfx + "gmail.send", pfx + "tasks.readonly"}
+	partial, missing := deriveGrantedAccess(map[string]string{"gmail": auth.AccessFull, "tasks": auth.AccessReadOnly}, partialScopes)
 	if partial["gmail"] != auth.AccessPartial || partial["tasks"] != auth.AccessReadOnly {
 		t.Errorf("partial grant = %v", partial)
 	}
-	if allReadOnly(partial) {
+	if allReadOnly(partialScopes) {
 		t.Error("a token that can send mail must not be reported read-only")
 	}
 	if strings.Join(missing, "; ") != "gmail (only some scopes)" {
@@ -1455,7 +1520,7 @@ func TestDeriveGrantedAccess(t *testing.T) {
 	if chat["chat"] != auth.AccessPartialReadOnly || strings.Join(missing, "; ") != "chat (only some scopes)" {
 		t.Errorf("partial read grant = %v (missing %v)", chat, missing)
 	}
-	if !allReadOnly(chat) {
+	if !allReadOnly(chatScopes) {
 		t.Error("a login with only read scopes is read-only")
 	}
 	// ...but an unrequested service sharing those read scopes is not
@@ -1483,9 +1548,10 @@ func TestDeriveGrantedAccess(t *testing.T) {
 
 	// Groups has only read-only scopes: it is read-only whatever was
 	// requested, so a groups-only login reports read_only: true.
+	groupScopes := auth.ScopesForServices([]string{"groups"})
 	for _, requestedLevel := range []string{auth.AccessFull, auth.AccessReadOnly} {
-		groups, missing := deriveGrantedAccess(map[string]string{"groups": requestedLevel}, auth.ScopesForServices([]string{"groups"}))
-		if groups["groups"] != auth.AccessReadOnly || len(missing) != 0 || !allReadOnly(groups) {
+		groups, missing := deriveGrantedAccess(map[string]string{"groups": requestedLevel}, groupScopes)
+		if groups["groups"] != auth.AccessReadOnly || len(missing) != 0 || !allReadOnly(groupScopes) {
 			t.Errorf("groups requested %s = %v (missing %v), want readonly with nothing missing", requestedLevel, groups, missing)
 		}
 	}

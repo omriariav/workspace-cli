@@ -310,15 +310,13 @@ func LoadGrantedAccess() map[string]string {
 	return nil
 }
 
-// LoadGrantedAccessFor returns the access levels recorded for the given
-// token, or nil if the record on disk belongs to another one. Use it when
-// the levels are reported next to something else derived from that same
-// token, so a login finishing in between cannot mix the two.
-func LoadGrantedAccessFor(token *oauth2.Token) map[string]string {
+// LoadGrantedAccessFor reads access levels and scopes from the same record
+// for the given token, so a concurrent login cannot mix grants.
+func LoadGrantedAccessFor(token *oauth2.Token) (map[string]string, []string) {
 	if record := readGrantedRecordFor(token); record != nil {
-		return record.Services
+		return record.Services, record.Scopes
 	}
-	return nil
+	return nil, nil
 }
 
 // LoadGrantedScopes returns the exact scopes granted to the stored token,
