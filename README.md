@@ -127,16 +127,22 @@ gws auth login --services gmail,drive --readonly  # read-only, selected services
 gws auth login --add --services gmail             # add (or upgrade) a service without replacing the rest
 ```
 
-`--readonly` requests only read-only scopes; commands that change data then
-fail with an insufficient-scope error and a hint naming the login that grants
-write access. Combined with `--add`, it limits only the services being added:
-everything the stored login already holds, write access included, is kept. To
-reduce existing access, run `gws auth logout` and log in again. One exception: Workspace Events subscriptions on Chat and Meet
-resources are authorized by read scopes, so `gws events subscriptions`
-commands for those targets still work after a read-only login that includes
-the `events` service. Drive file and permission subscriptions, and Meet
-subscriptions made with `--meet-created-scope`, need full `events` access. `--add` merges into the
-existing authorization instead of replacing it. `gws auth status` shows the access level per service.
+`--readonly` requests read-only scopes for the selected services. Commands
+that need a missing write scope fail with an insufficient-scope error.
+`--add` preserves existing scopes, including write access. To reduce access,
+run `gws auth logout` and log in again. Check each service's access level
+with `gws auth status`.
+
+Read-only scopes can still authorize [Workspace Events subscriptions](https://developers.google.com/workspace/events/guides/auth).
+
+- Read-only `events` covers Chat and Meet subscriptions. For Meet, it
+  requests `meetings.space.readonly`. A full `events` login also requests
+  `meetings.space.created` for spaces the app created. With OAuth,
+  `--meet-created-scope` leaves the stored token and its scopes unchanged.
+- For Drive file and permission subscriptions, a full `events` login requests
+  `drive.metadata`. Google also accepts `drive.readonly` from a read-only
+  `drive` login, even without `events`. To add that scope to an existing
+  login, run `gws auth login --add --services drive --readonly`.
 
 #### External access token
 

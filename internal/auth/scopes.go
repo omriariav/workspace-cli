@@ -31,15 +31,10 @@ var ServiceScopes = map[string][]string{
 	"userinfo": {"userinfo.email"},
 }
 
-// Note on `events`: the Workspace Events API accepts read scopes for Chat
-// and Meet subscriptions but requires drive.metadata (not its .readonly
-// variant) for Drive ones, so a read-only login covers Chat and Meet
-// subscriptions only.
-//
 // ReadOnlyServiceScopes maps each service to the read-only scopes requested
-// by `gws auth login --readonly`. Every service has at least one read-only
-// scope; commands that create, modify, or delete data fail with an
-// insufficient-scope error until write access is granted.
+// by `gws auth login --readonly`. Read scopes can authorize subscriptions:
+// events covers Chat and Meet, and drive supplies drive.readonly for Drive
+// file and permission events. Full events requests drive.metadata instead.
 var ReadOnlyServiceScopes = map[string][]string{
 	"gmail": {"gmail.readonly"},
 	// calendar.readonly does not cover Acl.list (`gws calendar acl`),
