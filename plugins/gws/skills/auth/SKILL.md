@@ -86,9 +86,15 @@ gws auth login --add --services gmail           # later: upgrade gmail to full a
   (exit code 3). Check the error for a hint about the required access.
 - Read scopes can still authorize Workspace Events subscriptions. With
   read-only `events` access, you can create, update, renew, reactivate and
-  delete Chat and Meet subscriptions. Drive subscriptions require
-  `drive.metadata`, and Meet subscriptions with `--meet-created-scope`
-  require `meetings.space.created`. A full `events` login requests both.
+  delete Chat and Meet subscriptions. A full `events` login requests
+  `drive.metadata` for Drive. Google also accepts `drive.readonly` for
+  file and permission events, so a read-only `drive` login can authorize
+  those subscriptions even if you omit `events`.
+  For Meet, a read-only `events` login requests `meetings.space.readonly`.
+  A full `events` login also requests `meetings.space.created`.
+  `--meet-created-scope` selects that scope for spaces the app created.
+  With OAuth, `gws` reuses the existing token. Either Meet scope can
+  authorize subscriptions for spaces it covers.
   Omitting `events` alone can still allow Chat subscriptions because
   `chat` requests the same Chat read scopes.
 - `--add` requires `--services` or a configured `services` list. It requests
