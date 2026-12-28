@@ -59,10 +59,11 @@ Output: the subscription object, including `state`
 | `--topic projects/P/topics/T` | Existing Pub/Sub topic (required; validated, never created) |
 | `--include-resource-data` | Include the changed resource in payloads (shorter max expiration) |
 | `--ttl <dur>` | TTL, e.g. `86400s`; empty/`0s` = maximum allowed |
-| `--meet-created-scope` | Use `meetings.space.created` instead of `meetings.space.readonly` |
+| `--meet-created-scope` | In `service-account-dwd` mode, request `meetings.space.created` for spaces the app created instead of the default `meetings.space.readonly` |
 
 Output: `{"status":"created","operation":{...},"scopes":[...]}` — the
-long-running operation and the least-privilege scopes that were used.
+long-running operation and the scopes `gws` planned for the event types.
+With OAuth, `scopes` can differ from the grants on the token.
 
 ```bash
 gws events subscriptions create \
@@ -79,15 +80,15 @@ gws events subscriptions create \
 |------|-------------|
 | `--event-types <t1,t2>` | Replace the event-type list |
 | `--ttl <dur>` | New TTL; `0s` = maximum allowed |
-| `--meet-created-scope` | Narrower Meet scope (see create) |
+| `--meet-created-scope` | `update` only. Request `meetings.space.created` in `service-account-dwd` mode (see `create`). |
 
 `renew` is the TTL-only shortcut (`--ttl` defaults to `0s` = maximum).
 Subscriptions with resource data in payloads expire sooner — renew them
 explicitly.
 
-Both first read the existing subscription to derive its exact event
-classes, then mint only the matching scopes (in app mode the read uses
-`chat.bot` and the mutation uses the granular `chat.app.*` scopes).
+Both first read the subscription to get its target and event types.
+Service accounts request scopes for the replacement event types if supplied,
+or the existing types otherwise. In app mode the read uses `chat.bot`.
 
 ```bash
 gws events subscriptions renew SUBSCRIPTION_ID
@@ -185,12 +186,25 @@ Events service account needs publish permission on the topic.
 
 | Mode | Behavior |
 |------|----------|
-| OAuth (default) | Stored user token; grant subscription scopes via `gws auth login --services events,...` |
-| `service-account-dwd` | Acts as the impersonated user; scopes minted per subscription class |
-| `service-account-app` | Individual Chat space subscriptions only; read/delete ops use `chat.bot`, mutations mint granular `chat.app.*.readonly` scopes; read-state rejected (app-wide variant is Preview) |
+| OAuth (default) | Reuses the stored token with the scopes granted at login. `GWS_ACCESS_TOKEN` overrides any configured mode and supplies its own scopes. |
+| `service-account-dwd` | Impersonates a user. List, get and delete request the combined default scopes for all event classes. Create, update, renew and reactivate request scopes for the subscription's event types. |
+| `service-account-app` | Individual Chat spaces only. List, get and delete use `chat.bot`. Create, update, renew and reactivate use matching `chat.app.*.readonly` scopes. `gws` rejects read-state events. |
 
-Least-privilege user-auth scopes per class: `chat.spaces.readonly`,
-`chat.memberships.readonly`, `chat.messages.readonly`,
-`chat.messages.reactions.readonly`, `chat.users.readstate.readonly`,
-`drive.metadata` (the readonly variant is not supported for subscriptions),
-`meetings.space.readonly` or `meetings.space.created`.
+`gws auth login --services events --readonly` covers Chat and Meet.
+A full `events` login also requests `drive.metadata` and `meetings.space.created`.
+
+- **Chat:** The `events` login requests `chat.spaces.readonly`,
+  `chat.memberships.readonly`, `chat.messages.readonly`,
+  `chat.messages.reactions.readonly` and `chat.users.readstate.readonly`.
+- **Drive:** For file and permission events, `service-account-dwd` requests
+  `drive.metadata`. Google also accepts `drive.readonly`, which
+  `gws auth login --services drive --readonly` requests even without
+  `events`. To keep existing grants, run
+  `gws auth login --add --services drive --readonly`.
+  [Google's scope table](https://developers.google.com/workspace/events/guides/auth)
+  lists `drive.metadata.readonly` for permission events and omits it for file events.
+- **Meet:** Read-only `events` requests `meetings.space.readonly`.
+  In `service-account-dwd` mode, `--meet-created-scope` switches the
+  `create` or `update` request to `meetings.space.created` for
+  [spaces the app created](https://developers.google.com/workspace/meet/api/guides/authenticate-authorize).
+  The flag leaves stored OAuth tokens, external tokens and their scopes unchanged.
