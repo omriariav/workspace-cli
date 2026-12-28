@@ -76,49 +76,52 @@ Notes:
 Start read-only and add write access only for the services that need it.
 
 ```bash
-gws auth login --readonly                       # read-only, every service
+gws auth login --readonly                       # all services unless configured
 gws auth login --services gmail,drive --readonly  # read-only, two services
 gws auth login --add --services gmail           # later: upgrade gmail to full access
 ```
 
-- `--readonly` requests only read-only scopes. Commands that create, change,
-  or delete data then fail with an insufficient-scope error (exit code 3) and
-  a hint naming the login that grants write access.
-- Exception: Workspace Events subscriptions on Chat and Meet resources
-  are authorized by read scopes by design, so `gws events subscriptions
-  create`, `update`, `renew`, `reactivate` and `delete` still work for
-  those targets after a read-only login that includes the `events`
-  service. Drive file and permission subscriptions need the
-  `drive.metadata` scope, and Meet subscriptions made with
-  `--meet-created-scope` need `meetings.space.created`; only a full
-  `events` login requests those.
-  Leave `events` out of `--services` if a read-only login must not manage
-  subscriptions.
-- `--add` merges the selected services into the existing authorization
-  instead of replacing it. The consent screen asks for the previously
-  granted scopes again together with the new ones; if any previously
-  granted scope is missing from the result, a scope that was not requested
-  comes back, or a different Google account was chosen in the browser, the
-  login is rejected and nothing changes. To
-  switch accounts, run `gws auth logout` first. It requires `--services` (or a `services` list
-  in config), so it can never widen the request to every service. Without `--add`, a login replaces the previous
-  grant.
-- Every login must return its own refresh token; if Google returns none,
-  the login is rejected and the previous authorization is left unchanged.
-- The reported access levels come from the scopes Google actually granted,
-  so unticking a scope on the consent screen is reflected in `auth status`.
-- Adding a service read-only never downgrades a service that already has
-  full access. To reduce access, run `gws auth logout` (which revokes the
-  old grant) and then log in again with the narrower options. Check the
-  logout output: if it says `"revoked": false`, Google could not be
-  reached and the old grant may still be active; the local credentials
-  are deleted regardless, so remove the grant at
-  https://myaccount.google.com/permissions before relying on the narrower
-  login.
-- `gws auth status` reports the access level per service — `full`,
-  `readonly`, `partial` (some write scopes were granted, others unticked)
-  or `partial-readonly` (some read scopes were unticked) — and
-  `read_only: true` only when no service holds a write scope.
+- `--readonly` requests read-only scopes for the selected services. Commands
+  that need a missing write scope fail with an insufficient-scope error
+  (exit code 3). Check the error for a hint about the required access.
+- Read scopes can still authorize Workspace Events subscriptions. With
+  read-only `events` access, you can create, update, renew, reactivate and
+  delete Chat and Meet subscriptions. A full `events` login requests
+  `drive.metadata` for Drive. Google also accepts `drive.readonly` for
+  file and permission events, so a read-only `drive` login can authorize
+  those subscriptions even if you omit `events`.
+  For Meet, a read-only `events` login requests `meetings.space.readonly`.
+  A full `events` login also requests `meetings.space.created`.
+  `--meet-created-scope` selects that scope for spaces the app created.
+  With OAuth, `gws` reuses the existing token. Either Meet scope can
+  authorize subscriptions for spaces it covers.
+  Omitting `events` alone can still allow Chat subscriptions because
+  `chat` requests the same Chat read scopes.
+- `--add` requires `--services` or a configured `services` list. It requests
+  the existing scopes again alongside the new ones, so `--add --readonly`
+  preserves existing write access. Without `--add`, a login replaces the
+  stored grant.
+- `--add` rejects a different Google account or the loss of any previous
+  scope except `openid`. To switch accounts, run `gws auth logout` first.
+  Every login requires a new refresh token and rejects unrequested scopes
+  except for identity scopes. A rejected login leaves the previous grant intact.
+- To reduce access, run `gws auth logout` before logging in with narrower
+  options. If logout reports `"revoked": false`, the local credentials are
+  gone but the old grant may still be active. Remove it at
+  https://myaccount.google.com/permissions before relying on the new limits.
+- `gws auth login` records the scopes Google grants. If the response omits
+  the scope list, `gws` uses the scopes requested in that login.
+  `gws auth status` reflects any scopes you declined at consent. It reports
+  per-service access as `full`, `readonly`,
+  `partial` (incomplete access including a write scope) or
+  `partial-readonly` (only some read scopes).
+- Both commands report `read_only: true` only when the scope list is
+  nonempty and every scope is either a known read-only scope or an identity
+  scope (`openid`, `email` or `profile`, including the full userinfo URLs).
+  A write scope or an unknown scope makes it `false`, even if every listed
+  service is read-only. If a stored login has service levels but no scope
+  list, `auth status` reports `read_only: false`. If both are missing,
+  it omits `read_only`.
 
 ## External Access Token
 

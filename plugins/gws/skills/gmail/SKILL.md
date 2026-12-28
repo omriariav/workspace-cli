@@ -503,8 +503,13 @@ gws docs read "$DOC_ID"
 ## Tips for AI Agents
 
 - Always use `--format json` (the default) for programmatic parsing
-- Use `gws gmail list` to get IDs: `message_id` for `read`/`label`/`archive`/`trash`, `thread_id` for `thread`
-- Use `gws gmail thread <thread-id>` to view full conversations with all messages
+- To search your sent mail broadly, use a bare address in the query, as in
+  `gws gmail list --query "from:me user@example.com"`. To search the To
+  and Cc fields explicitly, use `--query "from:me {to:user@example.com cc:user@example.com}"`.
+- By default, `gws gmail list` shows one `message_id` per thread. It identifies
+  the last message, which may be someone else's reply. Pass `thread_id` to
+  `gws gmail thread <thread-id>` to read the whole conversation. Find the
+  matching message's `id` before using `read`, `label`, `archive` or `trash`.
 - Gmail search query syntax supports operators like `is:`, `from:`, `to:`, `subject:`, `after:`, `before:`, `has:`, `label:`
 - When managing labels, run `gws gmail labels` first to see available label names and IDs
 - Archive is a shortcut for `gws gmail label <id> --remove "INBOX"`
