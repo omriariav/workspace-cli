@@ -2016,20 +2016,44 @@ func TestReadOnlyCalendarScopesCoverACLs(t *testing.T) {
 	}
 }
 
-// A read-only Events login already covers creating and managing Chat and
-// Meet subscriptions, so the hint must not suggest full access just
-// because the command changes something: only Drive targets need it.
-func TestReadOnlyScopeHint_EventsNamesTheDriveException(t *testing.T) {
+func TestReadOnlyScopeHint_Events(t *testing.T) {
 	create, _, err := rootCmd.Find([]string{"events", "subscriptions", "create"})
 	if err != nil {
 		t.Fatal(err)
 	}
-	hint := readOnlyScopeHint(create, errors.New("googleapi: Error 403: insufficient authentication scopes"), map[string]string{"events": auth.AccessReadOnly})
-	if !strings.Contains(hint, "covers Chat subscriptions") || !strings.Contains(hint, "Drive") || !strings.Contains(hint, "--meet-created-scope") {
-		t.Errorf("hint = %q, want it to name the Chat/Meet coverage and the Drive exception", hint)
+	insufficient := errors.New("googleapi: Error 403: insufficient authentication scopes")
+	access := map[string]string{"events": auth.AccessReadOnly}
+	hint := readOnlyScopeHint(create, insufficient, access)
+	for _, want := range []string{
+		"Chat and Meet", "--meet-created-scope does not change the stored OAuth token",
+		"drive.readonly", "gws auth login --add --services drive --readonly",
+	} {
+		if !strings.Contains(hint, want) {
+			t.Errorf("hint = %q, missing %q", hint, want)
+		}
 	}
-	if strings.Contains(hint, "If this command changes data") {
-		t.Errorf("hint = %q, must not tie full access to changing data", hint)
+	if strings.Contains(hint, "--services events") || strings.Contains(hint, "full access") {
+		t.Errorf("hint should not recommend upgrading events: %q", hint)
+	}
+
+	// The suggested --add login keeps every Events scope and adds only drive.readonly.
+	previous := loginScopes([]string{"events"}, true, true)
+	merged := unionScopes(previous, loginScopes([]string{"drive"}, true, true))
+	added := missingScopes(merged, previous)
+	if len(added) != 1 || added[0] != "https://www.googleapis.com/auth/drive.readonly" {
+		t.Fatalf("added scopes = %v, want only drive.readonly", added)
+	}
+	requested := mergeGrantedAccess(access, []string{"drive"}, true)
+	access, missing := deriveGrantedAccess(requested, merged)
+	if len(missing) != 0 || access["events"] != auth.AccessReadOnly || access["drive"] != auth.AccessReadOnly || !allReadOnly(merged) {
+		t.Fatalf("unexpected scopes after adding read-only Drive: %v", merged)
+	}
+	for _, level := range []string{auth.AccessReadOnly, auth.AccessFull} {
+		access["drive"] = level
+		hint = readOnlyScopeHint(create, insufficient, access)
+		if strings.Contains(hint, "auth login") || !strings.Contains(hint, "target") {
+			t.Errorf("Drive %s: want a target access check without another login, got %q", level, hint)
+		}
 	}
 }
 

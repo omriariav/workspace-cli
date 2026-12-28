@@ -350,11 +350,13 @@ func readOnlyScopeHint(cmd *cobra.Command, err error, access map[string]string) 
 		// assert it, since the exact scope the endpoint wanted is not
 		// known here.
 		if len(lacking) == 1 && lacking[0] == "events" {
-			// Changing data is not the test here: Chat and Meet
-			// subscriptions can be created and managed with read scopes.
-			// Only Drive targets, and Meet with --meet-created-scope
-			// (meetings.space.created), need more.
-			return "Hint: events is authorized read-only, which covers Chat subscriptions and Meet subscriptions that do not use --meet-created-scope. Subscriptions to Drive resources, and Meet ones with --meet-created-scope, need full access: gws auth login --add --services events. Otherwise, check that you can access the target itself."
+			// OAuth reuses the stored token even with --meet-created-scope.
+			// The drive service can supply the scope missing from read-only events.
+			hint := "Hint: Read-only events access covers Chat and Meet subscriptions. --meet-created-scope does not change the stored OAuth token. Check access to the target."
+			if access["drive"] != auth.AccessReadOnly && access["drive"] != auth.AccessFull {
+				hint += " For Drive file or permission events, add drive.readonly if needed with gws auth login --add --services drive --readonly"
+			}
+			return hint
 		}
 		return fmt.Sprintf("Hint: %s is authorized read-only. If this command changes data, grant full access with: gws auth login --add --services %s", joined, joined)
 	case incompleteReadOnly == len(lacking):
