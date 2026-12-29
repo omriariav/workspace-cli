@@ -239,6 +239,52 @@ func TestLoginIDOldWriterSingleStep(t *testing.T) {
 	}
 }
 
+func TestLoginIDOldWriterThenUpgrade(t *testing.T) {
+	for _, change := range []string{"direct", "another rotation", "new login", "changed grant"} {
+		t.Run(change, func(t *testing.T) {
+			a := startRotationTest(t)
+			first := rotationSource(t, a)
+			oldID := loginFields(t)["login_id"]
+			b := rotationToken("B")
+			rotateV144(t, a, b)
+			// A second command upgrades the old writer's record before
+			// the first command needs its next access token.
+			rotationSource(t, b)
+			m := loginFields(t)
+			if m["login_id"] == nil || m["login_id"] == oldID || m["previous_token"] != tokenFingerprint(a) {
+				t.Fatal("upgrade must assign a fresh ID and preserve the predecessor")
+			}
+			switch change {
+			case "another rotation":
+				rotateLogin(t, b, "C")
+			case "new login":
+				// A fresh login with identical account, scopes and even
+				// the same credential must clear the rotation evidence.
+				if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", b); err != nil {
+					t.Fatal(err)
+				}
+				if err := SaveToken(b); err != nil {
+					t.Fatal(err)
+				}
+				if _, ok := loginFields(t)["previous_token"]; ok {
+					t.Fatal("new login retained a predecessor")
+				}
+			case "changed grant":
+				m["scopes"] = []string{"other"}
+				writeLoginFields(t, m)
+			}
+			got, err := first.Token()
+			if change == "direct" {
+				if err != nil || got.RefreshToken != b.RefreshToken {
+					t.Fatalf("direct rotation rejected after upgrade: %v", err)
+				}
+			} else if got != nil || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("accepted an unverified change: %v", err)
+			}
+		})
+	}
+}
+
 // If even the latest token expired, only that credential may be exchanged.
 // After its own refresh the same command must still follow other writers.
 func TestLoginIDRefreshAfterRotations(t *testing.T) {

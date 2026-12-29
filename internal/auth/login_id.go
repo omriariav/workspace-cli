@@ -121,13 +121,14 @@ func (l Login) matches(current *oauth2.Token) bool {
 		!maps.Equal(r.Services, start.Services) || (r.Services == nil) != (start.Services == nil) {
 		return false
 	}
-	if r.LoginID == "" {
-		// v1.44.0 drops unknown fields on rotation. It can prove at
-		// most one transition. Never infer a login from scopes alone.
-		return was == now || (r.Token == now && r.PreviousToken == was)
+	if was == now {
+		return r.LoginID == "" || r.LoginID == start.LoginID
 	}
-	if r.LoginID != start.LoginID {
+	if !r.boundTo(now) || r.PreviousToken == "" {
 		return false
 	}
-	return was == now || (r.boundTo(now) && r.PreviousToken != "")
+	// v1.44.0 drops the ID on rotation. A later upgrade assigns a new
+	// one but preserves the direct predecessor, which a new login never
+	// records. Only a shared ID can bridge more than one rotation.
+	return r.PreviousToken == was || r.LoginID == start.LoginID
 }

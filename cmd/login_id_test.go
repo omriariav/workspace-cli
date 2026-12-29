@@ -56,11 +56,15 @@ func TestLoginIDAddDuringConsent(t *testing.T) {
 				t.Fatal(err)
 			}
 			var m struct {
-				ID string `json:"login_id"`
+				ID       string          `json:"login_id"`
+				Previous json.RawMessage `json:"previous_token"`
 			}
 			b, err := os.ReadFile(config.GetGrantedAccessPath())
 			if err != nil || json.Unmarshal(b, &m) != nil || m.ID == "" {
 				t.Fatal("missing login ID")
+			}
+			if m.Previous != nil {
+				t.Fatal("incremental login retained a predecessor from the earlier grant")
 			}
 			if strings.Contains(out+stderr+status, m.ID) {
 				t.Fatal("login ID appeared in command output")
