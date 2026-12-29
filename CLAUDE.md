@@ -52,7 +52,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.45.0** - More accurate read-only access reports and clearer guidance for Workspace Events subscriptions.
+**v1.45.0** - Opt-in full Gmail mailbox access, more accurate read-only reports and clearer guidance for Gmail searches and Workspace Events subscriptions.
 
 ## Roadmap
 
