@@ -1529,8 +1529,7 @@ func TestSheetsBatchWrite_JSONValues(t *testing.T) {
 	// StringSlice would CSV-parse '[[\"hello\",\"world\"]]' and split on commas,
 	// producing broken fragments. StringArray keeps each flag occurrence intact.
 	flags := cmd.Flags()
-
-	// Reset flags for isolated test
+	isolateFlags(t, flags)
 	flags.Set("ranges", "Sheet1!A1:B2")
 	flags.Set("values", `[["hello","world"],["foo","bar"]]`)
 

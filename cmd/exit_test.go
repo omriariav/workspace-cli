@@ -165,6 +165,7 @@ func TestResolveExitError_CobraEndToEnd_UnknownFlag(t *testing.T) {
 	root.SetErr(&cobraErr)
 
 	var resolverErr bytes.Buffer
+	isolateConfig(t)
 	code := resolveExitError(root.Execute(), &resolverErr)
 
 	if code != ExitUsage {
@@ -187,10 +188,10 @@ func TestResolveExitError_EndToEnd_MalformedParams(t *testing.T) {
 	if cmd == nil {
 		t.Fatal("people get command not registered")
 	}
+	isolateFlags(t, cmd.Flags())
 	if err := cmd.Flags().Set("params", "{not valid json"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { cmd.Flags().Set("params", "") })
 
 	oldStderr := os.Stderr
 	devnull, _ := os.Open(os.DevNull)
@@ -253,6 +254,7 @@ func TestResolveExitError_CobraEndToEnd_BadArgs(t *testing.T) {
 	root.SetErr(&bytes.Buffer{})
 
 	var resolverErr bytes.Buffer
+	isolateConfig(t)
 	code := resolveExitError(root.Execute(), &resolverErr)
 	if code != ExitUsage {
 		t.Errorf("expected ExitUsage (2) for missing arg, got %d", code)

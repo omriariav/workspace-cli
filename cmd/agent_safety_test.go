@@ -19,7 +19,6 @@ import (
 	pluginhooks "github.com/omriariav/workspace-cli/internal/hooks"
 	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/spf13/cobra"
-	"github.com/spf13/pflag"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/googleapi"
@@ -99,6 +98,7 @@ func TestConfirmGate_NoApprovalWithoutAVisiblePrompt(t *testing.T) {
 func TestGate_RequiredFlagsAreCheckedFirst(t *testing.T) {
 	t.Setenv("GWS_NO_UPDATE_CHECK", "1")
 	t.Setenv("GWS_CONFIRM_SENSITIVE", "1")
+	isolateConfig(t)
 	viper.SetEnvPrefix("GWS")
 	viper.AutomaticEnv()
 
@@ -117,6 +117,7 @@ func TestGate_RequiredFlagsAreCheckedFirst(t *testing.T) {
 
 func TestConfirmSensitive_ReadsEnv(t *testing.T) {
 	t.Setenv("GWS_CONFIRM_SENSITIVE", "1")
+	isolateConfig(t)
 	viper.SetEnvPrefix("GWS")
 	viper.AutomaticEnv()
 	if !viper.GetBool("confirm_sensitive") {
@@ -532,7 +533,7 @@ func TestSensitiveEffect_EveryDestructiveNameIsGated(t *testing.T) {
 
 func TestSensitiveEffect_DriveUpdateOnlyWhenTrashing(t *testing.T) {
 	update, _, _ := rootCmd.Find([]string{"drive", "update"})
-	t.Cleanup(func() { _ = update.Flags().Set("trashed", "false") })
+	isolateFlags(t, update.Flags())
 
 	if _, ok := sensitiveEffect(update); ok {
 		t.Error("drive update without --trashed should not require confirmation")
@@ -557,7 +558,7 @@ func TestSensitiveEffect_DriveUpdateOnlyWhenTrashing(t *testing.T) {
 
 func TestSensitiveEffect_ChatSetupSpaceOnlyWithMembers(t *testing.T) {
 	setup, _, _ := rootCmd.Find([]string{"chat", "setup-space"})
-	t.Cleanup(func() { _ = setup.Flags().Set("members", "") })
+	isolateFlags(t, setup.Flags())
 
 	if _, ok := sensitiveEffect(setup); ok {
 		t.Error("chat setup-space without --members should not require confirmation")
@@ -577,7 +578,7 @@ func TestSensitiveEffect_ChatSetupSpaceOnlyWithMembers(t *testing.T) {
 func TestConditionalSensitive_LiteralFalseAndBracketMessages(t *testing.T) {
 	// "false" and "[]" are real RSVP messages, not empty values.
 	rsvp, _, _ := rootCmd.Find([]string{"calendar", "rsvp"})
-	t.Cleanup(func() { _ = rsvp.Flags().Set("message", "") })
+	isolateFlags(t, rsvp.Flags())
 	for _, msg := range []string{"false", "[]", "ok", " ", "\t"} {
 		if err := rsvp.Flags().Set("message", msg); err != nil {
 			t.Fatal(err)
@@ -593,6 +594,7 @@ func TestConditionalSensitive_LiteralFalseAndBracketMessages(t *testing.T) {
 	}
 	// Bool flags are judged as bools.
 	update, _, _ := rootCmd.Find([]string{"drive", "update"})
+	isolateFlags(t, update.Flags())
 	_ = update.Flags().Set("trashed", "false")
 	if _, ok := sensitiveEffect(update); ok {
 		t.Error("drive update --trashed=false should not require confirmation")
@@ -602,10 +604,8 @@ func TestConditionalSensitive_LiteralFalseAndBracketMessages(t *testing.T) {
 func TestConditionalSensitive_GmailLabelsToTrashOrSpam(t *testing.T) {
 	batch, _, _ := rootCmd.Find([]string{"gmail", "batch-modify"})
 	label, _, _ := rootCmd.Find([]string{"gmail", "label"})
-	t.Cleanup(func() {
-		_ = batch.Flags().Set("add-labels", "")
-		_ = label.Flags().Set("add", "")
-	})
+	isolateFlags(t, batch.Flags())
+	isolateFlags(t, label.Flags())
 
 	for _, labels := range []string{"TRASH", "trash", "STARRED, Spam", "INBOX,TRASH"} {
 		_ = batch.Flags().Set("add-labels", labels)
@@ -648,20 +648,14 @@ func TestConditionalSensitive_RulesResolveAndTrigger(t *testing.T) {
 		if _, ok := sensitiveEffect(cmd); ok {
 			t.Errorf("gws %s without --%s should not require confirmation", key, rule.flag)
 		}
-		original := f.Value.String()
+		restore := isolateFlags(t, cmd.Flags())
 		if err := cmd.Flags().Set(rule.flag, values[rule.flag]); err != nil {
 			t.Fatalf("set --%s: %v", rule.flag, err)
 		}
 		if _, ok := sensitiveEffect(cmd); !ok {
 			t.Errorf("gws %s --%s should require confirmation", key, rule.flag)
 		}
-		// Restore the flag for other tests (slice flags need replacing).
-		if sv, ok := f.Value.(interface{ Replace([]string) error }); ok {
-			_ = sv.Replace(nil)
-		} else {
-			_ = cmd.Flags().Set(rule.flag, original)
-		}
-		f.Changed = false
+		restore()
 		if _, ok := sensitiveEffect(cmd); ok {
 			t.Errorf("gws %s should not require confirmation after the flag is cleared", key)
 		}
@@ -672,11 +666,11 @@ func TestStoredOAuthLoginActive(t *testing.T) {
 	if !storedOAuthLoginActive() {
 		t.Error("default configuration uses the stored OAuth login")
 	}
-	setTestAccessToken("tok")
+	setTestAccessToken(t, "tok")
 	if storedOAuthLoginActive() {
 		t.Error("an external access token is not the stored OAuth login")
 	}
-	setTestAccessToken("")
+	setTestAccessToken(t, "")
 	setAuthModeConfig(t, "service-account-dwd", "/tmp/key.json", "user@example.com")
 	if storedOAuthLoginActive() {
 		t.Error("a service-account mode is not the stored OAuth login")
@@ -916,11 +910,11 @@ func TestWithScopeHint_IsPartOfTheStructuredError(t *testing.T) {
 	if got := withScopeHint(errors.New("boom")); got.Error() != "boom" {
 		t.Errorf("non-auth error changed: %v", got)
 	}
-	setTestAccessToken("external")
+	setTestAccessToken(t, "external")
 	if got := withScopeHint(apiErr); got != apiErr {
 		t.Errorf("hint added although an external token is in use: %v", got)
 	}
-	setTestAccessToken("")
+	setTestAccessToken(t, "")
 	if err := auth.SaveGrantedAccess(map[string]string{"gmail": auth.AccessFull}, nil, "", tok); err != nil {
 		t.Fatal(err)
 	}
@@ -1036,12 +1030,11 @@ func TestMissingScopes_ComparesScopeByScope(t *testing.T) {
 func TestAuthLogin_AddPreservesUnknownScope(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	t.Setenv("HOME", t.TempDir())
+	isolateConfig(t)
 	viper.Set("client_id", "id")
 	viper.Set("client_secret", "secret")
 	originalLogin, originalInfo := oauthLogin, getUserInfo
 	t.Cleanup(func() {
-		viper.Set("client_id", nil)
-		viper.Set("client_secret", nil)
 		oauthLogin, getUserInfo = originalLogin, originalInfo
 	})
 
@@ -1583,18 +1576,14 @@ func TestDeriveGrantedAccess(t *testing.T) {
 // --add refreshes the stored login once, before it looks anything up, and
 // stops there if that fails — the stored login is never left half-used.
 func TestAuthLogin_AddStopsIfTheStoredLoginCannotBeRefreshed(t *testing.T) {
+	isolateConfig(t)
 	viper.Set("client_id", "id")
 	viper.Set("client_secret", "secret")
+	isolateFlags(t, loginCmd.Flags())
 	_ = loginCmd.Flags().Set("add", "true")
 	_ = loginCmd.Flags().Set("services", "tasks")
 	originalRefresh, originalAccount, originalScopes := refreshStoredToken, lookupAccountID, lookupTokenScopes
 	t.Cleanup(func() {
-		viper.Set("client_id", "")
-		viper.Set("client_secret", "")
-		_ = loginCmd.Flags().Set("add", "false")
-		loginCmd.Flags().Lookup("add").Changed = false
-		_ = loginCmd.Flags().Set("services", "")
-		loginCmd.Flags().Lookup("services").Changed = false
 		refreshStoredToken, lookupAccountID, lookupTokenScopes = originalRefresh, originalAccount, originalScopes
 	})
 
@@ -1618,23 +1607,15 @@ func TestAuthLogin_AddStopsIfTheStoredLoginCannotBeRefreshed(t *testing.T) {
 }
 
 func TestAuthLogin_AddRequiresServices(t *testing.T) {
+	isolateConfig(t)
 	viper.Set("client_id", "id")
 	viper.Set("client_secret", "secret")
 	viper.Set("services", nil)
+	isolateFlags(t, loginCmd.Flags())
 	_ = loginCmd.Flags().Set("add", "true")
-	t.Cleanup(func() {
-		viper.Set("client_id", "")
-		viper.Set("client_secret", "")
-		_ = loginCmd.Flags().Set("add", "false")
-		loginCmd.Flags().Lookup("add").Changed = false
-	})
 
 	// Fails before any browser flow starts — with the flag absent, empty,
 	// or made only of blanks (Cobra marks all but the first as "changed").
-	t.Cleanup(func() {
-		_ = loginCmd.Flags().Set("services", "")
-		loginCmd.Flags().Lookup("services").Changed = false
-	})
 	for _, value := range []string{"(unset)", "", " ", ",", " , "} {
 		if value != "(unset)" {
 			_ = loginCmd.Flags().Set("services", value)
@@ -1720,8 +1701,7 @@ func TestHookSubprocessEnv_DropsExternalAccessToken(t *testing.T) {
 // can never be written into (or read out of) it.
 func TestChatSpaceCache_RefusedWithExternalToken(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	setTestAccessToken("external-account-token")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "external-account-token")
 
 	for _, path := range [][]string{{"chat", "build-cache"}, {"chat", "find-group"}, {"chat", "find-space"}} {
 		cmd, _, err := rootCmd.Find(path)
@@ -1739,7 +1719,7 @@ func TestChatSpaceCache_RefusedWithExternalToken(t *testing.T) {
 	}
 
 	// Without the token the guard lets them through.
-	setTestAccessToken("")
+	setTestAccessToken(t, "")
 	cache, _, _ := rootCmd.Find([]string{"chat", "build-cache"})
 	if err := requireStoredLoginForSpaceCache(cache); err != nil {
 		t.Errorf("stored login should be allowed: %v", err)
@@ -1747,9 +1727,9 @@ func TestChatSpaceCache_RefusedWithExternalToken(t *testing.T) {
 }
 
 func TestAccessToken_NotReadFromConfigFile(t *testing.T) {
-	setTestAccessToken("")
+	setTestAccessToken(t, "")
+	isolateConfig(t)
 	viper.Set("access_token", "left-over-in-config")
-	t.Cleanup(func() { viper.Set("access_token", nil) })
 	if got := config.GetAccessToken(); got != "" {
 		t.Errorf("GetAccessToken = %q, want nothing from the config file", got)
 	}
@@ -1757,28 +1737,23 @@ func TestAccessToken_NotReadFromConfigFile(t *testing.T) {
 		t.Error("a config-file access_token must not displace the stored login")
 	}
 
-	setTestAccessToken("  from-env  ")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "  from-env  ")
 	if got := config.GetAccessToken(); got != "from-env" {
 		t.Errorf("GetAccessToken = %q, want the trimmed environment value", got)
 	}
 
 	// The flag wins over the environment.
+	isolateFlags(t, rootCmd.PersistentFlags())
 	if err := rootCmd.PersistentFlags().Set("access-token", "from-flag"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = rootCmd.PersistentFlags().Set("access-token", "")
-		rootCmd.PersistentFlags().Lookup("access-token").Changed = false
-	})
 	if got := config.GetAccessToken(); got != "from-flag" {
 		t.Errorf("GetAccessToken = %q, want the flag value", got)
 	}
 }
 
 func TestAuthStatus_ReportsAccessTokenWithoutPrintingIt(t *testing.T) {
-	setTestAccessToken("ya29.secret-token-value")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "ya29.secret-token-value")
 
 	out, err := captureStdout(t, func() error { return runStatus(statusCmd, nil) })
 	if err != nil {
@@ -1794,8 +1769,7 @@ func TestAuthStatus_ReportsAccessTokenWithoutPrintingIt(t *testing.T) {
 
 func TestCurrentAuthMode_AccessTokenOverridesServiceAccount(t *testing.T) {
 	setAuthModeConfig(t, "service-account-app", "/tmp/key.json", "")
-	setTestAccessToken("tok")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "tok")
 	if got := currentAuthMode(); got != auth.AuthModeOAuth {
 		t.Errorf("currentAuthMode = %q, want %q", got, auth.AuthModeOAuth)
 	}
@@ -1823,12 +1797,15 @@ func containsStr(list []string, want string) bool {
 
 // setTestAccessToken sets (or, with "", clears) the external access token
 // the way a user would: through the environment variable.
-func setTestAccessToken(value string) {
+func setTestAccessToken(t *testing.T, value string) {
+	t.Helper()
+	t.Setenv("GWS_ACCESS_TOKEN", value)
+	// A supplied but empty token is different from an absent token.
 	if value == "" {
-		_ = os.Unsetenv("GWS_ACCESS_TOKEN")
-		return
+		if err := os.Unsetenv("GWS_ACCESS_TOKEN"); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_ = os.Setenv("GWS_ACCESS_TOKEN", value)
 }
 
 // The prompt shows what is about to run, so two shares of different files
@@ -1900,18 +1877,14 @@ func TestStatus_EmptyAccessTokenIsRejected(t *testing.T) {
 // other login. --add stops before any consent instead of extending it.
 func TestAuthLogin_AddStopsIfTheStoredLoginIsReplacedWhileStarting(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	viper.Set("client_id", "id")
 	viper.Set("client_secret", "secret")
+	isolateFlags(t, loginCmd.Flags())
 	_ = loginCmd.Flags().Set("add", "true")
 	_ = loginCmd.Flags().Set("services", "tasks")
 	originalRefresh, originalAccount, originalScopes := refreshStoredToken, lookupAccountID, lookupTokenScopes
 	t.Cleanup(func() {
-		viper.Set("client_id", "")
-		viper.Set("client_secret", "")
-		_ = loginCmd.Flags().Set("add", "false")
-		loginCmd.Flags().Lookup("add").Changed = false
-		_ = loginCmd.Flags().Set("services", "")
-		loginCmd.Flags().Lookup("services").Changed = false
 		refreshStoredToken, lookupAccountID, lookupTokenScopes = originalRefresh, originalAccount, originalScopes
 	})
 
@@ -1949,12 +1922,7 @@ func TestConfirmGate_EmptyReplacementNeedsConfirmation(t *testing.T) {
 		if path[1] == "replace-named-range" {
 			flagName = "text"
 		}
-		flag := cmd.Flags().Lookup(flagName)
-		reset := func() {
-			_ = flag.Value.Set("")
-			flag.Changed = false
-		}
-		t.Cleanup(reset)
+		reset := isolateFlags(t, cmd.Flags())
 
 		_ = cmd.Flags().Set(flagName, "new text")
 		if err := confirmGate(cmd, true, false, strings.NewReader(""), io.Discard, false); err != nil {
@@ -2085,8 +2053,7 @@ func TestReadOnlyScopeHint_Events(t *testing.T) {
 // context is skipped entirely, with no subprocess and no cached snapshot.
 func TestRenderHook_NoWorkspaceContextWithExternalToken(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	setTestAccessToken("external-account-token")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "external-account-token")
 
 	cfg := pluginhooks.Config{Enabled: true}
 	cfg.Providers.Workspace.Enabled = true
@@ -2143,13 +2110,7 @@ func TestConfirmGate_SheetsWritesThatClearCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resetWrite := func() {
-		for _, name := range []string{"values", "values-json"} {
-			_ = write.Flags().Set(name, "")
-			write.Flags().Lookup(name).Changed = false
-		}
-	}
-	t.Cleanup(resetWrite)
+	resetWrite := isolateFlags(t, write.Flags())
 	for payload, want := range map[string]bool{
 		`[["a","b"]]`:    false,
 		`[[""]]`:         true,
@@ -2176,12 +2137,7 @@ func TestConfirmGate_SheetsWritesThatClearCells(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	values := batch.Flags().Lookup("values")
-	resetBatch := func() {
-		_ = values.Value.(pflag.SliceValue).Replace(nil)
-		values.Changed = false
-	}
-	t.Cleanup(resetBatch)
+	isolateFlags(t, batch.Flags())
 	_ = batch.Flags().Set("values", `[["x"]]`)
 	if needs(batch) {
 		t.Error("sheets batch-write with no empty cell should not need confirmation")
@@ -2237,8 +2193,7 @@ func TestLogout_RefusedWithExternalToken(t *testing.T) {
 	if err := auth.SaveToken(&oauth2.Token{AccessToken: "stored", RefreshToken: "r", Expiry: time.Now().Add(time.Hour)}); err != nil {
 		t.Fatal(err)
 	}
-	setTestAccessToken("external-account-token")
-	t.Cleanup(func() { setTestAccessToken("") })
+	setTestAccessToken(t, "external-account-token")
 
 	var err error
 	out := captureStderrStr(t, func() { err = runLogout(logoutCmd, nil) })
@@ -2313,15 +2268,10 @@ func TestConfirmGate_UnreadableConfigBlocksSensitiveCommands(t *testing.T) {
 
 	// Through the pre-run hook, which is what stops the handler: with the
 	// required flags given, the hook returns the error before RunE.
+	isolateFlags(t, send.Flags())
 	for _, kv := range [][2]string{{"to", "a@example.com"}, {"subject", "s"}, {"body", "b"}} {
 		_ = send.Flags().Set(kv[0], kv[1])
 	}
-	t.Cleanup(func() {
-		for _, name := range []string{"to", "subject", "body"} {
-			_ = send.Flags().Set(name, "")
-			send.Flags().Lookup(name).Changed = false
-		}
-	})
 	if err := rootCmd.PersistentPreRunE(send, nil); err == nil || !strings.Contains(err.Error(), "was not run") {
 		t.Errorf("pre-run: err = %v, want the command stopped", err)
 	}
@@ -2393,11 +2343,7 @@ func TestConfirmGate_EmptyConfigValueBlocksSensitiveCommands(t *testing.T) {
 		os.Unsetenv("GWS_CONFIRM_SENSITIVE")
 		t.Cleanup(func() { os.Setenv("GWS_CONFIRM_SENSITIVE", v) })
 	}
-	originalCfg, originalErr := cfgFile, configLoadErr
-	// viper is not reset (that would drop the flag bindings other tests
-	// rely on): each load replaces the previous file's settings, and the
-	// test ends by loading an empty file.
-	t.Cleanup(func() { cfgFile, configLoadErr = originalCfg, originalErr })
+	isolateConfig(t)
 	send, _, _ := rootCmd.Find([]string{"gmail", "send"})
 	list, _, _ := rootCmd.Find([]string{"gmail", "list"})
 
@@ -2485,12 +2431,7 @@ func TestConfirmGate_ApprovalMessagesNeedConfirmation(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		flag := cmd.Flags().Lookup("message")
-		reset := func() {
-			_ = flag.Value.Set("")
-			flag.Changed = false
-		}
-		t.Cleanup(reset)
+		reset := isolateFlags(t, cmd.Flags())
 
 		_ = cmd.Flags().Set("message", "looks good")
 		err = confirmGate(cmd, true, false, strings.NewReader(""), io.Discard, false)

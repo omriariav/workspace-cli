@@ -1918,9 +1918,7 @@ func TestResolveIANA(t *testing.T) {
 
 	// Local time with TZ env set should use TZ
 	t.Run("TZ env override", func(t *testing.T) {
-		orig := os.Getenv("TZ")
-		defer os.Setenv("TZ", orig)
-		os.Setenv("TZ", "Europe/London")
+		t.Setenv("TZ", "Europe/London")
 
 		localTime := time.Date(2026, 2, 24, 9, 0, 0, 0, time.Local)
 		got := resolveIANA(localTime)

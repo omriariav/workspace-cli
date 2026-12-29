@@ -324,14 +324,10 @@ func TestEventsSubscriptionDeleteGetReactivate(t *testing.T) {
 // clean config afterwards.
 func setAuthModeConfig(t *testing.T, mode, keyFile, impersonate string) {
 	t.Helper()
+	isolateConfig(t)
 	viper.Set("auth_mode", mode)
 	viper.Set("service_account_key_file", keyFile)
 	viper.Set("impersonate_user", impersonate)
-	t.Cleanup(func() {
-		viper.Set("auth_mode", "")
-		viper.Set("service_account_key_file", "")
-		viper.Set("impersonate_user", "")
-	})
 }
 
 func TestAuthLogin_FailsFastInServiceAccountModes(t *testing.T) {
@@ -465,13 +461,10 @@ func TestEventsUpdate_EmptyEventTypesRejected(t *testing.T) {
 	// --event-types provided but containing no usable entries (e.g. ",,")
 	// must fail locally as a usage error, never reach a PATCH with an
 	// empty update mask.
+	isolateFlags(t, eventsSubsUpdateCmd.Flags())
 	if err := eventsSubsUpdateCmd.Flags().Set("event-types", ",,"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() {
-		_ = eventsSubsUpdateCmd.Flags().Set("event-types", "")
-		_ = eventsSubsUpdateCmd.Flags().Set("ttl", "")
-	})
 
 	err := runEventsSubsUpdate(eventsSubsUpdateCmd, []string{"sub-1"})
 	if err == nil {
@@ -489,16 +482,13 @@ func TestEventsList_MaxValidation(t *testing.T) {
 	// on usage).
 	setFlags := func(t *testing.T, max string) {
 		t.Helper()
+		isolateFlags(t, eventsSubsListCmd.Flags())
 		if err := eventsSubsListCmd.Flags().Set("event-type", "google.workspace.chat.message.v1.created"); err != nil {
 			t.Fatal(err)
 		}
 		if err := eventsSubsListCmd.Flags().Set("max", max); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() {
-			_ = eventsSubsListCmd.Flags().Set("event-type", "")
-			_ = eventsSubsListCmd.Flags().Set("max", "50")
-		})
 	}
 
 	tests := []struct {

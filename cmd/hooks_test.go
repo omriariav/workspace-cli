@@ -250,7 +250,8 @@ func captureHookCommandOutput(t *testing.T, outputFormat string, quietValue bool
 	if formatFlag == nil {
 		t.Fatal("root --format flag is not registered")
 	}
-	oldFormat, oldQuiet, oldStdout := formatFlag.Value.String(), quiet, os.Stdout
+	restore := isolateFlags(t, rootCmd.PersistentFlags())
+	oldQuiet, oldStdout := quiet, os.Stdout
 	reader, writer, err := captureFile(t)
 	if err != nil {
 		t.Fatal(err)
@@ -260,7 +261,7 @@ func captureHookCommandOutput(t *testing.T, outputFormat string, quietValue bool
 	}
 	quiet, os.Stdout = quietValue, writer
 	defer func() {
-		_ = rootCmd.PersistentFlags().Set("format", oldFormat)
+		restore()
 		quiet, os.Stdout = oldQuiet, oldStdout
 		_ = reader.Close()
 		_ = writer.Close()
