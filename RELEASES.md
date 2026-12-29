@@ -13,7 +13,8 @@
 **Upgrade notes**
 
 - `gws auth login` now reports `full_mailbox`. If you decline the new scope, login can succeed with a warning and `full_mailbox: false`. `gws auth status` shows the field for a stored OAuth login only when scopes were recorded. The Gmail service level `full` alone does not establish permission to delete permanently.
-- `--full-mailbox` requires Gmail and conflicts with `--readonly`. After you grant mailbox access, `--add` preserves it. For the three permanent delete commands, `--schema` and `--show-scopes` describe the extra scope and login.
+- `--full-mailbox` requires Gmail and conflicts with `--readonly`. After you grant mailbox access, `--add` preserves it.
+- For the three permanent delete commands, `--show-scopes` now returns a `login` command with `--full-mailbox` and omits `login_readonly`. The updated `additional_scopes_note` tells agents to ask before requesting this wider access. `--schema` adds `additional_scopes`, `additional_scopes_note` and `login`.
 - In `gws auth status`, `read_only: true` means the recorded scopes are all known read-only or sign-in scopes. These can still authorize Workspace Events subscriptions. With service levels but no recorded scopes, the value is `false`. With neither, the field is absent.
 - These changes leave the default login scopes and exit codes unchanged.
 
