@@ -1,5 +1,19 @@
 # Releases
 
+## v1.45.0
+
+**Read-only access, Gmail search results and Workspace Events subscriptions**
+
+- **Read-only access** ([#237](https://github.com/omriariav/workspace-cli/pull/237)). `gws auth login` and `gws auth status` now check every granted scope when reporting `read_only`. A write scope or an unrecognized scope kept by `--add` makes it `false`, even if every listed service is read-only.
+- **Gmail search** ([#238](https://github.com/omriariav/workspace-cli/pull/238)). The Gmail skill explains why the `message_id` from a default `gws gmail list` search can point to a later reply. Use `gws gmail thread <thread-id>` to find the matching message's `id` before acting on it.
+- **Workspace Events** ([#239](https://github.com/omriariav/workspace-cli/pull/239), [#240](https://github.com/omriariav/workspace-cli/pull/240)). The scope hint and skills explain that read-only `events` access covers Chat and Meet. For Drive file and permission subscriptions, the hint now suggests `gws auth login --add --services drive --readonly` when Drive access is missing.
+- **Meet subscriptions** ([#241](https://github.com/omriariav/workspace-cli/pull/241)). Help now explains that a delegated client granted only `meetings.space.created` can use `--meet-created-scope` to create subscriptions for spaces the app created. Managing them through `gws` requires additional scopes, even for the initial lookup on `update`. The flag leaves stored OAuth grants unchanged.
+
+**Upgrade notes**
+
+- In `gws auth status`, `read_only: true` means the recorded scopes are all known read-only or sign-in scopes. These can still authorize Workspace Events subscriptions. With service levels but no recorded scopes, the value is `false`. With neither, the field is absent.
+- These changes leave the default login scopes and exit codes unchanged.
+
 ## v1.44.0
 
 **Agent Safety: Least-Privilege Login, External Tokens, Introspection, Confirmation Gate, Suggest-Time**
