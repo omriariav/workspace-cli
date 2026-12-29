@@ -660,8 +660,8 @@ func TestReadOnlyServiceScopes_GrantNoWriteAccess(t *testing.T) {
 }
 
 func TestReadOnlyEventsScopes_OmitUnsupportedDriveScope(t *testing.T) {
-	// The Workspace Events API does not accept drive.metadata.readonly for
-	// Drive subscriptions, so requesting it would be dead weight.
+	// drive.metadata.readonly omits file events. Read-only Drive login
+	// supplies drive.readonly for both file and permission events.
 	for _, s := range ReadOnlyServiceScopes["events"] {
 		if strings.HasPrefix(s, "drive.") {
 			t.Errorf("read-only events scopes should not include %q", s)
