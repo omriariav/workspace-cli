@@ -80,21 +80,21 @@ topic in Cloud Console.
 
 ## Auth modes and scopes
 
-Credentials are minted with the least-privilege documented scopes for the
-subscription's event classes (e.g. `chat.messages.readonly` for message
-events, `drive.metadata` for Drive events, `meetings.space.readonly` — or
-`meetings.space.created` with `--meet-created-scope` — for Meet).
-
-- **OAuth (default):** run `gws auth login` (the `events` service grants the
-  subscription scopes).
-- **`service-account-dwd`:** acts as the impersonated Workspace user; same
-  targets as OAuth.
+- **OAuth (default):** `gws` reuses the scopes granted at login.
+  `gws auth login --services events --readonly` covers Chat and Meet
+  (`meetings.space.readonly`). A full `events` login also requests
+  `meetings.space.created` and `drive.metadata`. For Drive file and permission
+  events, `gws auth login --services drive --readonly` supplies
+  `drive.readonly` even without `events`. Use `--add` to keep existing grants.
+- **`service-account-dwd`:** acts as the impersonated Workspace user with the
+  same targets as OAuth. Create, update, renew and reactivate request scopes
+  for the event classes. List, get and delete request the combined default
+  scopes for all classes.
 - **`service-account-app`:** admin-approved Chat app; **individual Chat
   space subscriptions only**. Read-state and non-Chat targets are rejected
-  (their app-wide variants are Preview). Read/delete lifecycle ops use
-  `chat.bot`; mutations mint only the granular `chat.app.*.readonly`
-  scope(s) matching the subscription's event classes (derived from the
-  existing subscription via a `chat.bot` Get when not passed explicitly).
+  by `gws`. List, get and delete use `chat.bot`. Create, update, renew and
+  reactivate request only the matching `chat.app.*.readonly` scopes.
+  Update, renew and reactivate first fetch the subscription with `chat.bot`.
 
 See the auth skill for configuring the modes.
 
@@ -125,9 +125,11 @@ base64-decoded `data` payload.
   rejected locally before the API is called.
 - Always pass the topic as `projects/PROJECT/topics/TOPIC` and confirm it
   already exists; `gws` will not create it.
-- Prefer the default least-privilege scopes; only pass
-  `--meet-created-scope` when the subscription covers Meet spaces the
-  authenticated user created.
+- In `service-account-dwd` mode, use `--meet-created-scope` on `create` or
+  `update` only for Meet spaces the app created. It selects
+  `meetings.space.created` instead of `meetings.space.readonly` for that
+  request. With OAuth or `GWS_ACCESS_TOKEN`, the token and its scopes
+  stay unchanged.
 - Renew before expiry: subscriptions with `--include-resource-data` expire
   sooner. `renew` with the default `--ttl 0s` requests the maximum.
 - In `service-account-app` mode, stick to individual Chat space targets;
