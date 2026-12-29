@@ -954,15 +954,11 @@ func TestDocsCreate_ContentFormatE2E(t *testing.T) {
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			// Reset flags for each test
-			cmd := findSubcommand(docsCmd, "create")
-			cmd.ResetFlags()
-			cmd.Flags().String("title", "", "Document title (required)")
-			cmd.Flags().String("text", "", "Initial text content")
-			cmd.Flags().String("content-format", "markdown", "Content format: markdown, plaintext, or richformat")
-
-			cmd.ParseFlags(tt.args)
-			got, _ := cmd.Flags().GetString("content-format")
+			isolateFlags(t, createCmd.Flags())
+			if err := createCmd.ParseFlags(tt.args); err != nil {
+				t.Fatal(err)
+			}
+			got, _ := createCmd.Flags().GetString("content-format")
 			if got != tt.expected {
 				t.Errorf("expected content-format '%s', got '%s'", tt.expected, got)
 			}
@@ -978,12 +974,10 @@ func TestDocsInsert_RichformatIgnoresAt(t *testing.T) {
 	}
 
 	// Verify that Changed("at") works when --at is explicitly set
-	cmd.ResetFlags()
-	cmd.Flags().String("text", "", "Text to insert (required)")
-	cmd.Flags().Int64("at", 1, "Position to insert at (1-based index)")
-	cmd.Flags().String("content-format", "markdown", "Content format")
-
-	cmd.ParseFlags([]string{"--text", "x", "--at", "50", "--content-format", "richformat"})
+	isolateFlags(t, cmd.Flags())
+	if err := cmd.ParseFlags([]string{"--text", "x", "--at", "50", "--content-format", "richformat"}); err != nil {
+		t.Fatal(err)
+	}
 
 	if !cmd.Flags().Changed("at") {
 		t.Error("expected --at to be marked as changed")

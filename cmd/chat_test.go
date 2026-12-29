@@ -3313,9 +3313,7 @@ func newChatRecentCmd() *cobra.Command {
 func TestChatFindGroup_CommandE2E(t *testing.T) {
 	// Use temp HOME so DefaultPath() resolves to our temp dir
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	// Pre-populate cache at the default path
 	cache := &spacecache.CacheData{
@@ -3389,9 +3387,7 @@ func TestChatFindGroup_CommandE2E(t *testing.T) {
 // TestChatFindGroup_ErrorOnEmptyMembers verifies --members with only blanks/commas outputs error JSON.
 func TestChatFindGroup_ErrorOnEmptyMembers(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	// Create a non-empty cache so we get past the "no cache" check
 	cache := &spacecache.CacheData{
@@ -3539,9 +3535,7 @@ func TestSerializeChatAttachments_SkipsEmptyEntries(t *testing.T) {
 // cache and emits matching spaces by display name (case-insensitive substring).
 func TestChatFindSpace_MatchesByDisplayName(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	cache := &spacecache.CacheData{
 		Spaces: map[string]spacecache.SpaceEntry{
@@ -3578,9 +3572,7 @@ func TestChatFindSpace_MatchesByDisplayName(t *testing.T) {
 // TestChatFindSpace_TypeFilter verifies --type narrows results by space type.
 func TestChatFindSpace_TypeFilter(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	cache := &spacecache.CacheData{
 		Spaces: map[string]spacecache.SpaceEntry{
@@ -3617,9 +3609,7 @@ func TestChatFindSpace_TypeFilter(t *testing.T) {
 // TestChatFindSpace_InvalidType verifies bogus --type emits an error.
 func TestChatFindSpace_InvalidType(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	cmd := newFindSpaceCmd()
 	cmd.Flags().Set("name", "sales")
@@ -3648,9 +3638,7 @@ func TestChatFindSpace_InvalidType(t *testing.T) {
 //     name through the command path (metadata-only retention)
 func TestChatFindSpace_RefreshTypeScoped(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	var capturedListFilter string
 	mux := http.NewServeMux()
@@ -3756,9 +3744,7 @@ func TestChatFindSpace_RefreshTypeScoped(t *testing.T) {
 // TestChatFindSpace_NoCache verifies the runner errors clearly when no cache exists.
 func TestChatFindSpace_NoCache(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	cmd := newFindSpaceCmd()
 	cmd.Flags().Set("name", "sales")
@@ -3783,9 +3769,7 @@ func TestChatFindSpace_NoCache(t *testing.T) {
 // TestChatFindGroup_NoCache verifies error output when no cache file exists.
 func TestChatFindGroup_NoCache(t *testing.T) {
 	tmpHome := t.TempDir()
-	origHome := os.Getenv("HOME")
-	os.Setenv("HOME", tmpHome)
-	defer os.Setenv("HOME", origHome)
+	t.Setenv("HOME", tmpHome)
 
 	cmd := newFindGroupCmd()
 	cmd.Flags().Set("members", "alice@example.com")
@@ -3992,6 +3976,7 @@ func TestChatRecent_CommandPathFiltersSortsAndCaps(t *testing.T) {
 
 	cmd := newChatRecentCmd()
 	cmd.SetArgs([]string{"--since", "2h", "--max", "2"})
+	isolateConfig(t)
 	runErr := cmd.Execute()
 	if closeErr := writer.Close(); closeErr != nil {
 		t.Fatalf("failed to close stdout writer: %v", closeErr)

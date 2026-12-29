@@ -812,16 +812,7 @@ func TestSlidesAddTextCommand_ValidationErrors(t *testing.T) {
 				t.Fatal("slides add-text command not found")
 			}
 
-			// Reset flags to defaults before each test
-			cmd.Flags().Set("object-id", "")
-			cmd.Flags().Set("table-id", "")
-			cmd.Flags().Set("row", "-1")
-			cmd.Flags().Set("col", "-1")
-			cmd.Flags().Set("text", "")
-			cmd.Flags().Set("at", "0")
-			cmd.Flags().Set("notes", "false")
-			cmd.Flags().Set("slide-id", "")
-			cmd.Flags().Set("slide-number", "0")
+			isolateFlags(t, cmd.Flags())
 
 			// Set test flags
 			for flag, value := range tt.flags {
@@ -1051,16 +1042,7 @@ func TestSlidesAddTextCommand_NotesValidation(t *testing.T) {
 				t.Fatal("slides add-text command not found")
 			}
 
-			// Reset flags to defaults
-			cmd.Flags().Set("object-id", "")
-			cmd.Flags().Set("table-id", "")
-			cmd.Flags().Set("row", "-1")
-			cmd.Flags().Set("col", "-1")
-			cmd.Flags().Set("text", "")
-			cmd.Flags().Set("at", "0")
-			cmd.Flags().Set("notes", "false")
-			cmd.Flags().Set("slide-id", "")
-			cmd.Flags().Set("slide-number", "0")
+			isolateFlags(t, cmd.Flags())
 
 			for flag, value := range tt.flags {
 				if err := cmd.Flags().Set(flag, value); err != nil {
@@ -1122,13 +1104,7 @@ func TestSlidesDeleteTextCommand_NotesValidation(t *testing.T) {
 				t.Fatal("slides delete-text command not found")
 			}
 
-			// Reset flags to defaults
-			cmd.Flags().Set("object-id", "")
-			cmd.Flags().Set("from", "0")
-			cmd.Flags().Set("to", "-1")
-			cmd.Flags().Set("notes", "false")
-			cmd.Flags().Set("slide-id", "")
-			cmd.Flags().Set("slide-number", "0")
+			isolateFlags(t, cmd.Flags())
 
 			for flag, value := range tt.flags {
 				if err := cmd.Flags().Set(flag, value); err != nil {

@@ -32,17 +32,17 @@ func TestVersionCheck_ReportsStale(t *testing.T) {
 	Version = "1.36.0"
 	t.Cleanup(func() { Version = prevVersion })
 
-	cmd := versionCmd
+	cmd := *versionCmd
+	isolateFlags(t, cmd.Flags())
 	if err := cmd.Flags().Set("check", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Flags().Set("check", "false") })
 
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetContext(context.Background())
 
-	if err := cmd.RunE(cmd, nil); err != nil {
+	if err := cmd.RunE(&cmd, nil); err != nil {
 		t.Fatalf("RunE err: %v", err)
 	}
 
@@ -73,17 +73,17 @@ func TestVersionCheck_ReportsUpToDate(t *testing.T) {
 	Version = "1.37.0"
 	t.Cleanup(func() { Version = prevVersion })
 
-	cmd := versionCmd
+	cmd := *versionCmd
+	isolateFlags(t, cmd.Flags())
 	if err := cmd.Flags().Set("check", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Flags().Set("check", "false") })
 
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetContext(context.Background())
 
-	if err := cmd.RunE(cmd, nil); err != nil {
+	if err := cmd.RunE(&cmd, nil); err != nil {
 		t.Fatalf("RunE err: %v", err)
 	}
 
@@ -111,17 +111,17 @@ func TestVersionCheck_DevBuildSkips(t *testing.T) {
 	Version = "dev"
 	t.Cleanup(func() { Version = prevVersion })
 
-	cmd := versionCmd
+	cmd := *versionCmd
+	isolateFlags(t, cmd.Flags())
 	if err := cmd.Flags().Set("check", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Flags().Set("check", "false") })
 
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetContext(context.Background())
 
-	if err := cmd.RunE(cmd, nil); err != nil {
+	if err := cmd.RunE(&cmd, nil); err != nil {
 		t.Fatalf("RunE err: %v", err)
 	}
 
@@ -244,17 +244,17 @@ func TestVersionCheck_NetworkErrorIsNonFatal(t *testing.T) {
 	Version = "1.36.0"
 	t.Cleanup(func() { Version = prevVersion })
 
-	cmd := versionCmd
+	cmd := *versionCmd
+	isolateFlags(t, cmd.Flags())
 	if err := cmd.Flags().Set("check", "true"); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { _ = cmd.Flags().Set("check", "false") })
 
 	var buf bytes.Buffer
 	cmd.SetOut(&buf)
 	cmd.SetContext(context.Background())
 
-	if err := cmd.RunE(cmd, nil); err != nil {
+	if err := cmd.RunE(&cmd, nil); err != nil {
 		t.Fatalf("RunE should be non-fatal on network failure, got %v", err)
 	}
 

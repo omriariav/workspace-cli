@@ -80,6 +80,7 @@ func TestFormsUpdate_Validation(t *testing.T) {
 			t.Fatal("forms update command not found")
 		}
 
+		isolateFlags(t, cmd.Flags())
 		cmd.Flags().Set("file", "test.json")
 		cmd.Flags().Set("title", "New Title")
 
@@ -105,8 +106,8 @@ func TestSheetsAddConditionalFormat_ValueRequired(t *testing.T) {
 				t.Fatal("sheets add-conditional-format command not found")
 			}
 
+			isolateFlags(t, cmd.Flags())
 			cmd.Flags().Set("rule", rule)
-			defer cmd.Flags().Set("rule", "")
 
 			output := captureOutput(t, func() {
 				cmd.RunE(cmd, []string{"spreadsheet-id", "Sheet1!A1:A10"})
@@ -126,12 +127,9 @@ func TestSheetsDeleteConditionalFormat_NegativeIndex(t *testing.T) {
 		t.Fatal("sheets delete-conditional-format command not found")
 	}
 
+	isolateFlags(t, cmd.Flags())
 	cmd.Flags().Set("sheet", "Sheet1")
 	cmd.Flags().Set("index", "-1")
-	defer func() {
-		cmd.Flags().Set("sheet", "")
-		cmd.Flags().Set("index", "0")
-	}()
 
 	output := captureOutput(t, func() {
 		cmd.RunE(cmd, []string{"spreadsheet-id"})
@@ -151,12 +149,9 @@ func TestSlidesThumbnail_InvalidSize(t *testing.T) {
 		t.Fatal("slides thumbnail command not found")
 	}
 
+	isolateFlags(t, cmd.Flags())
 	cmd.Flags().Set("slide", "1")
 	cmd.Flags().Set("size", "XLARGE")
-	defer func() {
-		cmd.Flags().Set("slide", "")
-		cmd.Flags().Set("size", "MEDIUM")
-	}()
 
 	output := captureOutput(t, func() {
 		cmd.RunE(cmd, []string{"presentation-id"})

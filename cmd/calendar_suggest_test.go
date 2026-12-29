@@ -40,18 +40,13 @@ func TestCalendarSuggestTimeCommand_Flags(t *testing.T) {
 
 func TestCalendarSuggestTime_RejectsTooManyCalendars(t *testing.T) {
 	cmd := calendarSuggestTimeCmd
+	isolateFlags(t, cmd.Flags())
 	set := func(name, value string) {
 		t.Helper()
 		if err := cmd.Flags().Set(name, value); err != nil {
 			t.Fatal(err)
 		}
 	}
-	t.Cleanup(func() {
-		for _, name := range []string{"from", "to", "attendees"} {
-			_ = cmd.Flags().Set(name, "")
-			cmd.Flags().Lookup(name).Changed = false
-		}
-	})
 
 	attendees := make([]string, 0, maxFreeBusyCalendars)
 	for i := 0; i < maxFreeBusyCalendars; i++ {
@@ -73,12 +68,7 @@ func TestCalendarSuggestTime_RejectsTooManyCalendars(t *testing.T) {
 
 func TestCalendarSuggestTime_RejectsOverlongRange(t *testing.T) {
 	cmd := calendarSuggestTimeCmd
-	t.Cleanup(func() {
-		for _, name := range []string{"from", "to"} {
-			_ = cmd.Flags().Set(name, "")
-			cmd.Flags().Lookup(name).Changed = false
-		}
-	})
+	isolateFlags(t, cmd.Flags())
 	_ = cmd.Flags().Set("from", "2026-01-01")
 	_ = cmd.Flags().Set("to", "2027-01-01")
 	// Rejected before any client is created or request sent.
@@ -161,6 +151,7 @@ func TestCalendarSuggestTime_CommandAgainstMockServer(t *testing.T) {
 	t.Cleanup(func() { suggestTimeCalendarService = original })
 
 	cmd := calendarSuggestTimeCmd
+	isolateFlags(t, cmd.Flags())
 	flags := map[string]string{
 		"from": "2026-12-01", "to": "2026-12-01", "timezone": "UTC", "duration": "45",
 		"attendees": "a@example.com, b@example.com", "max": "3",
@@ -174,16 +165,6 @@ func TestCalendarSuggestTime_CommandAgainstMockServer(t *testing.T) {
 	for name, value := range flags {
 		set(name, value)
 	}
-	t.Cleanup(func() {
-		for name := range flags {
-			f := cmd.Flags().Lookup(name)
-			_ = f.Value.Set(f.DefValue)
-			f.Changed = false
-		}
-		f := cmd.Flags().Lookup("allow-partial")
-		_ = f.Value.Set("false")
-		f.Changed = false
-	})
 
 	// One attendee is unreadable: by default the command refuses.
 	if _, err := captureStdout(t, func() error { return runCalendarSuggestTime(cmd, nil) }); err == nil || !strings.Contains(err.Error(), "b@example.com (notFound)") {
@@ -1298,13 +1279,7 @@ func TestDayWindows_TransitionAcrossMidnight(t *testing.T) {
 // calendar alone and reporting that as everyone's availability.
 func TestCalendarSuggestTime_RejectsAnExplicitlyEmptyList(t *testing.T) {
 	flags := calendarSuggestTimeCmd.Flags()
-	reset := func() {
-		for name, def := range map[string]string{"from": "", "to": "", "attendees": "", "calendars": "primary"} {
-			_ = flags.Set(name, def)
-			flags.Lookup(name).Changed = false
-		}
-	}
-	t.Cleanup(reset)
+	reset := isolateFlags(t, flags)
 
 	for _, name := range []string{"attendees", "calendars"} {
 		reset()
