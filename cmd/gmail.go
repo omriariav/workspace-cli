@@ -31,8 +31,16 @@ var gmailCmd = &cobra.Command{
 var gmailListCmd = &cobra.Command{
 	Use:   "list",
 	Short: "List recent messages/threads",
-	Long:  "Lists recent email threads from your inbox.",
-	RunE:  runGmailList,
+	Long: `Lists recent threads across your mailbox, including sent and archived mail.
+By default, Gmail excludes Spam and Trash. To list only threads with a
+message in the inbox, use gws gmail list --query "in:inbox".
+
+Each thread's message_id points to its latest message. An earlier message
+may have matched --query. Use gws gmail thread <thread-id> to find the
+matching message's id.
+
+Use --raw to list individual messages.`,
+	RunE: runGmailList,
 }
 
 var gmailReadCmd = &cobra.Command{
