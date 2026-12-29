@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strings"
 	"time"
 
@@ -32,7 +33,7 @@ var authCmd = &cobra.Command{
 var loginCmd = &cobra.Command{
 	Use:   "login",
 	Short: "Authenticate with Google",
-	Long:  "Starts the OAuth2 authentication flow to obtain access tokens.",
+	Long:  "Starts the OAuth2 authentication flow to obtain access tokens.\n\n" + gmailFullScopeNote,
 	RunE:  runLogin,
 }
 
@@ -62,6 +63,7 @@ func init() {
 	loginCmd.Flags().String("services", "", "Comma-separated list of services to authorize (e.g. gmail,calendar,chat)")
 	loginCmd.Flags().Bool("readonly", false, "Request only read-only scopes for the selected services (Chat and Meet event subscriptions can still be managed: they are authorized by read scopes)")
 	loginCmd.Flags().Bool("add", false, "Add the services named by --services to the existing authorization instead of replacing it")
+	loginCmd.Flags().Bool("full-mailbox", false, "Request restricted full Gmail mailbox access including permanent deletion (requires Gmail, incompatible with --readonly)")
 	viper.BindPFlag("client_id", loginCmd.Flags().Lookup("client-id"))
 	viper.BindPFlag("client_secret", loginCmd.Flags().Lookup("client-secret"))
 }
@@ -95,13 +97,6 @@ func runLogin(cmd *cobra.Command, args []string) error {
 			modeCfg.Mode, extra)
 	}
 
-	clientID := config.GetClientID()
-	clientSecret := config.GetClientSecret()
-
-	if clientID == "" || clientSecret == "" {
-		return usageErrorf("missing credentials: set GWS_CLIENT_ID and GWS_CLIENT_SECRET environment variables, or use --client-id and --client-secret flags")
-	}
-
 	// An explicitly supplied --services that names nothing (`--services=`,
 	// `--services ' , '`, often an unset shell variable) is a mistake, not
 	// a request for every service.
@@ -122,6 +117,19 @@ func runLogin(cmd *cobra.Command, args []string) error {
 
 	readOnly, _ := cmd.Flags().GetBool("readonly")
 	add, _ := cmd.Flags().GetBool("add")
+	fullMailbox, _ := cmd.Flags().GetBool("full-mailbox")
+	if fullMailbox && readOnly {
+		return usageErrorf("--full-mailbox cannot be used with --readonly")
+	}
+	if fullMailbox && !slices.Contains(services, "gmail") {
+		return usageErrorf("--full-mailbox requires gmail in the selected services")
+	}
+
+	clientID := config.GetClientID()
+	clientSecret := config.GetClientSecret()
+	if clientID == "" || clientSecret == "" {
+		return usageErrorf("missing credentials: set GWS_CLIENT_ID and GWS_CLIENT_SECRET environment variables, or use --client-id and --client-secret flags")
+	}
 
 	var existingAccess map[string]string
 	// The authorization this login starts from. --add extends it, so it
@@ -150,6 +158,9 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	}
 	access := mergeGrantedAccess(existingAccess, services, readOnly)
 	scopes := loginScopes(services, readOnly, hasServiceSelection(cmd))
+	if fullMailbox {
+		scopes = unionScopes(scopes, []string{auth.GmailFullMailboxScope})
+	}
 
 	// previousScopes is the exact scope list the stored authorization
 	// holds, which --add must preserve. It is nil for a replacing login.
@@ -229,6 +240,10 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	}
 	var notGranted []string
 	access, notGranted = deriveGrantedAccess(access, grantedScopes)
+	hasMailbox := slices.Contains(grantedScopes, auth.GmailFullMailboxScope)
+	if fullMailbox && !hasMailbox {
+		notGranted = append(notGranted, "permanent Gmail deletion ("+auth.GmailFullMailboxScope+")")
+	}
 	if len(notGranted) > 0 {
 		fmt.Fprintf(os.Stderr, "Warning: Google did not grant the requested access for: %s\n", strings.Join(notGranted, ", "))
 	}
@@ -287,13 +302,18 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		fmt.Fprintf(os.Stderr, "Warning: failed to record the granted services list (%v); the access record was saved and is used instead\n", err)
 	}
 
-	return p.Print(map[string]interface{}{
-		"status":    "success",
-		"message":   "Authentication successful",
-		"expires":   token.Expiry.Format(time.RFC3339),
-		"services":  access,
-		"read_only": allReadOnly(grantedScopes),
-	})
+	result := map[string]interface{}{
+		"status":       "success",
+		"message":      "Authentication successful",
+		"expires":      token.Expiry.Format(time.RFC3339),
+		"services":     access,
+		"read_only":    allReadOnly(grantedScopes),
+		"full_mailbox": hasMailbox,
+	}
+	if fullMailbox && !hasMailbox {
+		result["message"] = "Authenticated, but Google did not grant full mailbox access for permanent Gmail deletion."
+	}
+	return p.Print(result)
 }
 
 // loginTokenToStore decides which token a login persists. Every login
@@ -316,9 +336,12 @@ func warnIfRefreshNotSaved(w io.Writer, err error) {
 	}
 }
 
-// addGrantedAccess adds the per-service access levels and the read_only
-// summary to a status result. It adds nothing when no grant is recorded.
+// addGrantedAccess reports the recorded grant. Only the exact scopes
+// distinguish full mailbox access from the standard Gmail service level.
 func addGrantedAccess(result map[string]interface{}, access map[string]string, scopes []string) {
+	if len(scopes) > 0 {
+		result["full_mailbox"] = slices.Contains(scopes, auth.GmailFullMailboxScope)
+	}
 	if len(access) > 0 {
 		result["services"] = access
 	}
@@ -675,7 +698,10 @@ func deriveGrantedAccess(requested map[string]string, grantedScopes []string) (a
 		}
 		// definesWriteScope: the service has scopes beyond its read-only
 		// set (compared by membership — sheets has one scope in each).
-		definesWriteScope, hasWriteScope := false, false
+		definesWriteScope := false
+		// A mailbox grant permits writes even if every standard Gmail
+		// scope was declined. It does not imply the settings scopes.
+		hasWriteScope := svc == "gmail" && granted[auth.GmailFullMailboxScope]
 		for _, s := range full {
 			if !isReadOnlyScope[s] {
 				definesWriteScope = true

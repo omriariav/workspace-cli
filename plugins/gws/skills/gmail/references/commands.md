@@ -18,7 +18,9 @@ These flags apply to all `gws gmail` commands:
 
 ## gws gmail list
 
-Lists recent email threads from your inbox.
+Lists recent threads across your mailbox, including sent and archived mail.
+By default, Gmail excludes Spam and Trash. Use `gws gmail list --query "in:inbox"`
+to list only threads with a message in the inbox.
 
 ```
 Usage: gws gmail list [flags]
@@ -31,13 +33,15 @@ Usage: gws gmail list [flags]
 | `--query` | string | | Gmail search query |
 | `--include-labels` | bool | false | Include Gmail label IDs in output |
 | `--raw` | bool | false | Emit unmodified `users.messages.list` response JSON (switches the underlying call from `threads.list` to `messages.list`) |
-| `--params` | string | | JSON object mapped to `users.messages.list` request parameters (`q`, `maxResults` [per-page], `pageToken`, `includeSpamTrash`, `labelIds`). Overrides equivalent CLI flags. |
+| `--params` | string | | With `--raw`, a JSON object mapped to `users.messages.list` request parameters (`q`, `maxResults` [per-page], `pageToken`, `includeSpamTrash`, `labelIds`). Overrides equivalent CLI flags. |
 
 ### Output Fields (JSON)
 
-Each thread includes:
+The default output shows one result per thread.
+
 - `thread_id` — Thread ID (use with `gws gmail thread`)
-- `message_id` — Latest message ID (use with `read`, `label`, `archive`, `trash`)
+- `message_id` — ID of the latest message. If an earlier message matched `--query`,
+  use `gws gmail thread <thread-id>` to find the matching message's `id`.
 - `message_count` — Number of messages in the thread
 - `subject` — Thread subject
 - `from` — Original sender
@@ -47,7 +51,7 @@ Each thread includes:
 
 ### Gmail Search Query Syntax
 
-The `--query` flag supports Gmail's full search syntax:
+Use these Gmail search operators with `--query`.
 
 | Operator | Example | Description |
 |----------|---------|-------------|
@@ -61,7 +65,8 @@ The `--query` flag supports Gmail's full search syntax:
 | `after:` | `--query "after:2024/01/01"` | After a date |
 | `before:` | `--query "before:2024/12/31"` | Before a date |
 | `label:` | `--query "label:work"` | Has a specific label |
-| `in:anywhere` | `--query "in:anywhere search"` | Search all mail including spam/trash |
+| `in:inbox` | `--query "in:inbox"` | Messages in the inbox |
+| `in:anywhere` | `--raw --params '{"includeSpamTrash":true}' --query "in:anywhere search"` | Search individual messages including Spam and Trash |
 | Combined | `--query "from:boss is:unread after:2024/01/01"` | Multiple conditions |
 
 ---
@@ -74,7 +79,7 @@ Reads and displays the content of a specific email message.
 Usage: gws gmail read <message-id>
 ```
 
-No additional flags. Use the `message_id` from `gws gmail list` output.
+No additional flags. For the latest message, use `message_id` from `gws gmail list`. To read a specific match, use its `id` from `gws gmail thread <thread-id>`.
 
 ### Output Fields (JSON)
 
@@ -318,6 +323,14 @@ No additional flags. Restores the message to its previous location.
 ---
 
 ## gws gmail delete
+
+This command, `batch-delete` and `delete-thread` require
+[restricted full mailbox access](https://developers.google.com/workspace/gmail/api/auth/scopes)
+(`https://mail.google.com/`). Prefer `trash` or `trash-thread`.
+Ask the user for permission before running
+`gws auth login --add --services gmail --full-mailbox`. It also requests
+the standard Gmail scopes. For a read-only Gmail user, approval adds
+permission to send mail, modify messages and manage Gmail settings.
 
 Permanently deletes a Gmail message. This action cannot be undone.
 

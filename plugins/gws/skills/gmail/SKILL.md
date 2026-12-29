@@ -27,6 +27,20 @@ Requires OAuth2 credentials. Run `gws auth status` to check.
 If not authenticated: `gws auth login` (opens browser for OAuth consent).
 For initial setup, see the `gws-auth` skill.
 
+Prefer `gws gmail trash` or `gws gmail trash-thread` for recoverable deletion.
+`delete`, `batch-delete` and `delete-thread` bypass Trash and require
+`https://mail.google.com/`. Google treats this as a [restricted scope](https://developers.google.com/workspace/gmail/api/auth/scopes).
+It gives full access to the mailbox, including reading, sending and permanently
+deleting mail. Only request it with the user's explicit approval.
+
+For stored OAuth logins, `gws auth status` shows `full_mailbox` only when
+the scope list is recorded.
+Standard Gmail access excludes this scope. To opt in while preserving other
+services, use `gws auth login --add --services gmail --full-mailbox`.
+This also requests the standard Gmail scopes. For a read-only Gmail user,
+approving them adds permission to send mail, modify messages and manage settings.
+The flag conflicts with `--readonly`. If the user declines, stop.
+
 ## Quick Command Reference
 
 | Task | Command |
@@ -77,9 +91,15 @@ For initial setup, see the `gws-auth` skill.
 gws gmail list [flags]
 ```
 
-Lists recent email threads from your inbox. Each result includes:
+Lists recent threads across your mailbox, including sent and archived mail.
+By default, Gmail excludes Spam and Trash. Use `gws gmail list --query "in:inbox"`
+to list only threads with a message in the inbox.
+
+The default output shows one result per thread.
+
 - `thread_id` — Thread ID (use with `gws gmail thread`)
-- `message_id` — Latest message ID (use with `read`, `label`, `archive`, `trash`)
+- `message_id` — ID of the latest message. If an earlier message matched `--query`,
+  use `gws gmail thread <thread-id>` to find the matching message's `id`.
 - `message_count` — Number of messages in the thread
 
 **Flags:**
@@ -112,7 +132,7 @@ Reads and displays all messages in a Gmail thread (conversation). Use the `threa
 gws gmail read <message-id>
 ```
 
-Reads and displays the content of a specific email message. Use the `message_id` from `gws gmail list` output. When the message has attachments, the response includes an `attachments` array. Each entry has `filename`, `mime_type`, `size`, `attachment_id`, and `part_id`; pass `attachment_id` to `gws gmail attachment --id <id>` to download.
+Reads and displays the content of a specific email message. For the latest message, use `message_id` from `gws gmail list`. To read a specific match, use its `id` from `gws gmail thread <thread-id>`. When the message has attachments, the response includes an `attachments` array. Each entry has `filename`, `mime_type`, `size`, `attachment_id`, and `part_id`; pass `attachment_id` to `gws gmail attachment --id <id>` to download.
 
 ```bash
 ATT_ID=$(gws gmail read <msg-id> --format json | jq -r '.attachments[0].attachment_id')

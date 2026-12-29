@@ -144,7 +144,9 @@ gws gmail list --max 3
 | `~/.config/gws/token.json` | OAuth token (auto-refreshes) |
 
 - Tokens auto-refresh when expired
-- Scopes are requested based on the `--services` flag, config defaults, or all scopes by default
+- Login uses `--services`, the configured services, or all services by default.
+  Standard Gmail access excludes permanent deletion. See the auth skill's
+  [full mailbox opt-in](../SKILL.md#permanent-gmail-deletion) before requesting it.
 - To re-authenticate: `gws auth logout` then `gws auth login`
 - To switch accounts: logout and login with a different Google account
 
