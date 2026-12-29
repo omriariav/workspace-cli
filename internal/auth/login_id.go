@@ -104,8 +104,8 @@ func (r *grantedAccessRecord) boundTo(fp string) bool {
 		(r.PreviousToken == "" || (r.PreviousToken != fp && validHex(r.PreviousToken, 8)))
 }
 
-// StillStored checks the stored login and follows a verified direct
-// rotation. Hold the login lock for every check and any subsequent write.
+// StillStored checks the stored login and follows verified rotations.
+// Hold the login lock for every check and any subsequent write.
 func (l *Login) StillStored() bool {
 	if l.record == nil {
 		return StoredAuthorizationIs(l.token)
@@ -149,8 +149,10 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 		// Even if saving the ID fails, the predecessor proves this
 		// step and the untagged record still guards the grant.
 		r.ensureLoginIDLocked()
-		l.token, l.record = current, r
-		return true
+	} else if l.directOnly || !sharedID {
+		return false
 	}
-	return !l.directOnly && sharedID
+	// The next direct rotation must start from the last verified token.
+	l.token, l.record = current, r
+	return true
 }

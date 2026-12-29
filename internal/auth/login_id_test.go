@@ -485,6 +485,81 @@ func TestLoginIDAfterUpgrade(t *testing.T) {
 	}
 }
 
+// The checks before and after --add consent must use the latest verified
+// token, even if the first check followed several rotations at once.
+func TestLoginIDStillStoredAfterSharedID(t *testing.T) {
+	for _, change := range []string{"legacy rotation", "new login", "same credential"} {
+		t.Run(change, func(t *testing.T) {
+			a := startRotationTest(t)
+			login := TrackLogin(a)
+			check := func() bool {
+				t.Helper()
+				unlock, err := LockLoginState()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				return login.StillStored()
+			}
+			c := rotateLogin(t, a, "B", "C")
+			if !check() {
+				t.Fatal("shared login ID did not establish continuity")
+			}
+			if login.record == nil || login.record.Token != tokenFingerprint(c) || login.directOnly {
+				t.Error("shared ID check did not retain the current record and continuity")
+			}
+			if change == "legacy rotation" {
+				rotateV144(t, c, rotationToken("D"))
+				if !check() {
+					t.Fatal("lost the direct rotation from C during consent")
+				}
+				return
+			}
+			before := login
+			replacement := rotationToken("X")
+			if change == "same credential" {
+				replacement = c
+			}
+			if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", replacement); err != nil {
+				t.Fatal(err)
+			}
+			if err := SaveToken(replacement); err != nil {
+				t.Fatal(err)
+			}
+			if check() || login != before {
+				t.Fatal("accepted a replacement or changed the tracked login on refusal")
+			}
+		})
+	}
+}
+
+// Even if exchanging C fails, its login was already verified under lock.
+// The next retry may find a legacy rotation from C on disk.
+func TestLoginIDRetryAfterSharedID(t *testing.T) {
+	a := startRotationTest(t)
+	ts := rotationSource(t, a)
+	c := rotateLogin(t, a, "B", "C")
+	c.Expiry = a.Expiry
+	if err := SaveToken(c); err != nil {
+		t.Fatal(err)
+	}
+	unavailable := errors.New("provider unavailable")
+	exchangeRefreshToken = func(_ context.Context, _, _ string, tok *oauth2.Token) (*oauth2.Token, error) {
+		if tok.RefreshToken != c.RefreshToken {
+			t.Fatal("exchanged a retired credential")
+		}
+		return nil, unavailable
+	}
+	if got, err := ts.Token(); got != nil || !errors.Is(err, unavailable) {
+		t.Fatalf("expected exchange failure, got %v", err)
+	}
+	d := rotationToken("D")
+	rotateV144(t, c, d)
+	if got, err := ts.Token(); err != nil || got.RefreshToken != d.RefreshToken {
+		t.Fatalf("retry lost the direct rotation from C: %v", err)
+	}
+}
+
 func TestLoginIDStillStoredAfterUpgrade(t *testing.T) {
 	a := startRotationTest(t)
 	login := TrackLogin(a)
