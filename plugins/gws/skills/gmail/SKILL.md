@@ -33,9 +33,12 @@ Prefer `gws gmail trash` or `gws gmail trash-thread` for recoverable deletion.
 It gives full access to the mailbox, including reading, sending and permanently
 deleting mail. Only request it with the user's explicit approval.
 
-For stored OAuth logins, check `full_mailbox` in `gws auth status`.
+For stored OAuth logins, `gws auth status` shows `full_mailbox` only when
+the scope list is recorded.
 Standard Gmail access excludes this scope. To opt in while preserving other
 services, use `gws auth login --add --services gmail --full-mailbox`.
+This also requests the standard Gmail scopes. For a read-only Gmail user,
+approving them adds permission to send mail, modify messages and manage settings.
 The flag conflicts with `--readonly`. If the user declines, stop.
 
 ## Quick Command Reference

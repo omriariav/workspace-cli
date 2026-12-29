@@ -156,11 +156,15 @@ permanently deleting mail. To opt in and keep your other services, run
 gws auth login --add --services gmail --full-mailbox
 ```
 
-Gmail must be selected and `--readonly` is incompatible with `--full-mailbox`.
+This login also requests the standard Gmail scopes. If you had read-only
+Gmail access, granting them adds permission to send mail, modify messages
+and manage Gmail settings. Gmail must be selected and `--readonly` is
+incompatible with `--full-mailbox`.
 The default login excludes this scope. Once granted, `--add` preserves it
 even when adding a read-only service. Login warns if you decline it.
-Check `full_mailbox` in the login result or `gws auth status` for the stored
-grant. The Gmail service level `full` covers the standard Gmail scopes only.
+Check `full_mailbox` in the login result. `gws auth status` shows this field
+only when the stored login has a recorded scope list. The Gmail service
+level `full` covers the standard Gmail scopes only.
 
 #### External access token
 

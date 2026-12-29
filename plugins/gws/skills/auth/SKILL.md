@@ -132,9 +132,12 @@ Only if the user explicitly wants permanent deletion, explain that
 It gives full access to the mailbox, including reading, sending and
 permanently deleting mail. Ask before requesting it.
 
-`gws auth login --add --services gmail --full-mailbox` requests this scope
-and keeps existing grants. Standard login excludes it. Once granted,
-`--add` preserves it even when adding a read-only service. Login warns
+`gws auth login --add --services gmail --full-mailbox` keeps existing grants
+and requests both full mailbox access and the standard Gmail scopes.
+For a read-only Gmail user, approving these adds permission to send mail,
+modify messages and manage Gmail settings. Standard login excludes full
+mailbox access. Once granted, `--add` preserves it even when adding a
+read-only service. Login warns
 if the user declines. Check `full_mailbox` in the login result or
 `gws auth status` when scopes are recorded. Gmail's `full` service level
 alone covers only the standard scopes.

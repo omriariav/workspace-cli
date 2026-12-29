@@ -59,7 +59,8 @@ const (
 	gmailFullLogin     = "gws auth login --add --services gmail --full-mailbox"
 	gmailFullScopeNote = "Prefer gws gmail trash or gws gmail trash-thread for recoverable deletion. " +
 		"Permanent Gmail deletion requires restricted full mailbox access (" + auth.GmailFullMailboxScope + "). " +
-		"To opt in, run " + gmailFullLogin + " or supply a token with that scope via GWS_ACCESS_TOKEN."
+		"Agents must ask the user for permission before running " + gmailFullLogin + ". " +
+		"This also requests Gmail send, modify and settings access. Alternatively, use GWS_ACCESS_TOKEN with the full mailbox scope."
 )
 
 type extraScope struct {

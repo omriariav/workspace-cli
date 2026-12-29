@@ -231,6 +231,14 @@ func TestIntrospection_SchemaReportsConditionalSensitivity(t *testing.T) {
 	}
 }
 
+func checkMailboxConsentNote(t *testing.T, note string) {
+	t.Helper()
+	if !strings.Contains(note, "full mailbox access") ||
+		!strings.Contains(note, "Agents must ask the user for permission before running gws auth login --add --services gmail --full-mailbox") {
+		t.Errorf("missing full mailbox consent guidance in %q", note)
+	}
+}
+
 func TestIntrospection_ShowScopes(t *testing.T) {
 	result, handled := runIntrospection(t, "gmail", "send", "--show-scopes")
 	if !handled {
@@ -285,6 +293,7 @@ func TestIntrospection_ShowScopes(t *testing.T) {
 			del, _ := runIntrospection(t, "gmail", name, flag)
 			extra := toStrings(del["additional_scopes"])
 			note, _ := del["additional_scopes_note"].(string)
+			checkMailboxConsentNote(t, note)
 			if len(extra) != 1 || extra[0] != "https://mail.google.com/" ||
 				del["login"] != "gws auth login --add --services gmail --full-mailbox" || del["login_readonly"] != nil ||
 				!strings.Contains(note, "trash-thread") || !strings.Contains(note, "restricted") {
@@ -336,6 +345,8 @@ func TestIntrospection_ShowScopes(t *testing.T) {
 	// auth login is what requests scopes: it must not claim to use none.
 	login, _ := runIntrospection(t, "auth", "login", "--show-scopes")
 	loginNote, _ := login["note"].(string)
+	checkMailboxConsentNote(t, loginNote)
+	checkMailboxConsentNote(t, loginCmd.Long)
 	if !containsStr(toStrings(login["optional_scopes"]), mailboxURL) ||
 		containsStr(toStrings(login["scopes"]), mailboxURL) || containsStr(toStrings(login["readonly_scopes"]), mailboxURL) ||
 		!strings.Contains(loginNote, "--full-mailbox") {
@@ -836,8 +847,8 @@ func TestReadOnlyScopeHint(t *testing.T) {
 		del, _, _ := rootCmd.Find([]string{"gmail", name})
 		for _, access := range []map[string]string{{"gmail": auth.AccessReadOnly}, {"gmail": auth.AccessFull}, nil} {
 			hint := readOnlyScopeHint(del, insufficient, access)
-			if !strings.Contains(hint, "https://mail.google.com/") || !strings.Contains(hint, "trash-thread") ||
-				!strings.Contains(hint, "gws auth login --add --services gmail --full-mailbox") {
+			checkMailboxConsentNote(t, hint)
+			if !strings.Contains(hint, "https://mail.google.com/") || !strings.Contains(hint, "trash-thread") {
 				t.Errorf("gmail %s hint with %v = %q", name, access, hint)
 			}
 		}
