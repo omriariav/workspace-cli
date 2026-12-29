@@ -59,7 +59,7 @@ Output: the subscription object, including `state`
 | `--topic projects/P/topics/T` | Existing Pub/Sub topic (required; validated, never created) |
 | `--include-resource-data` | Include the changed resource in payloads (shorter max expiration) |
 | `--ttl <dur>` | TTL, e.g. `86400s`; empty/`0s` = maximum allowed |
-| `--meet-created-scope` | In `service-account-dwd` mode, request `meetings.space.created` for spaces the app created instead of the default `meetings.space.readonly` |
+| `--meet-created-scope` | In `service-account-dwd` mode, request `meetings.space.created` for spaces the app created. [This grant alone only supports creation in gws.](#auth-modes-and-scopes) |
 
 Output: `{"status":"created","operation":{...},"scopes":[...]}` — the
 long-running operation and the scopes `gws` planned for the event types.
@@ -80,7 +80,7 @@ gws events subscriptions create \
 |------|-------------|
 | `--event-types <t1,t2>` | Replace the event-type list |
 | `--ttl <dur>` | New TTL; `0s` = maximum allowed |
-| `--meet-created-scope` | `update` only. Request `meetings.space.created` in `service-account-dwd` mode (see `create`). |
+| `--meet-created-scope` | `update` only. In `service-account-dwd` mode, request `meetings.space.created` for the write. The [initial lookup](#auth-modes-and-scopes) still needs the default scopes. |
 
 `renew` is the TTL-only shortcut (`--ttl` defaults to `0s` = maximum).
 Subscriptions with resource data in payloads expire sooner — renew them
@@ -205,6 +205,13 @@ A full `events` login also requests `drive.metadata` and `meetings.space.created
   lists `drive.metadata.readonly` for permission events and omits it for file events.
 - **Meet:** Read-only `events` requests `meetings.space.readonly`.
   In `service-account-dwd` mode, `--meet-created-scope` switches the
-  `create` or `update` request to `meetings.space.created` for
+  `create` or `update` write to `meetings.space.created` for
   [spaces the app created](https://developers.google.com/workspace/meet/api/guides/authenticate-authorize).
   The flag leaves stored OAuth tokens, external tokens and their scopes unchanged.
+
+With only `meetings.space.created` delegated, `gws` can create a subscription
+with the flag but cannot list, get, update, renew, reactivate or delete it.
+List, get, delete and the initial lookup for update, renew and reactivate
+request all five Chat scopes above plus `drive.metadata` and
+`meetings.space.readonly`. Renew and reactivate also use
+`meetings.space.readonly` for the Meet write.

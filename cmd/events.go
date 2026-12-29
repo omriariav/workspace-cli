@@ -72,10 +72,13 @@ Supported GA targets:
   //drive.googleapis.com/drives/DRIVE         shared drive (file + permission events)
   //meet.googleapis.com/spaces/SPACE          Meet space
 
-Credentials are minted with the least-privilege documented scopes for the
-subscription's event classes. Subscriptions with --include-resource-data
-have shorter maximum expirations; renew explicitly with
-gws events subscriptions renew.
+In service-account-dwd mode, a client granted only meetings.space.created
+can use --meet-created-scope to create a subscription, but gws cannot
+list, get, update, renew, reactivate or delete it with that grant alone.
+Those commands request the default Chat, Drive and Meet scopes.
+
+Subscriptions with --include-resource-data expire sooner. Renew explicitly
+with gws events subscriptions renew.
 
 Examples:
   gws events subscriptions create \
@@ -96,7 +99,11 @@ var eventsSubsUpdateCmd = &cobra.Command{
 	Short: "Update a subscription (event types and/or TTL)",
 	Long: `Updates a Workspace Events subscription. Pass --ttl to extend the
 expiration (renew) and/or --event-types to replace the event-type list.
---ttl 0s requests the maximum allowed expiration.`,
+--ttl 0s requests the maximum allowed expiration.
+
+In service-account-dwd mode, --meet-created-scope applies only to the write.
+The initial lookup requests the default Chat, Drive and Meet scopes, so
+meetings.space.created alone is insufficient.`,
 	Args: cobra.ExactArgs(1),
 	RunE: runEventsSubsUpdate,
 }
@@ -163,14 +170,15 @@ func init() {
 	eventsSubsCreateCmd.Flags().String("topic", "", "Existing Pub/Sub topic: projects/PROJECT/topics/TOPIC (required)")
 	eventsSubsCreateCmd.Flags().Bool("include-resource-data", false, "Include the changed resource in payloads (shorter max expiration)")
 	eventsSubsCreateCmd.Flags().String("ttl", "", "Subscription TTL (e.g. 86400s); 0s or empty = maximum allowed")
-	eventsSubsCreateCmd.Flags().Bool("meet-created-scope", false, "Use the narrower meetings.space.created scope (Meet spaces you created)")
+	const meetCreatedHelp = "In service-account-dwd mode, request meetings.space.created for Meet spaces the app created. OAuth grants stay unchanged."
+	eventsSubsCreateCmd.Flags().Bool("meet-created-scope", false, meetCreatedHelp)
 	eventsSubsCreateCmd.MarkFlagRequired("target")
 	eventsSubsCreateCmd.MarkFlagRequired("event-types")
 	eventsSubsCreateCmd.MarkFlagRequired("topic")
 
 	eventsSubsUpdateCmd.Flags().String("event-types", "", "Comma-separated GA event types to replace the current set")
 	eventsSubsUpdateCmd.Flags().String("ttl", "", "New TTL (e.g. 86400s); 0s = maximum allowed")
-	eventsSubsUpdateCmd.Flags().Bool("meet-created-scope", false, "Use the narrower meetings.space.created scope (Meet spaces you created)")
+	eventsSubsUpdateCmd.Flags().Bool("meet-created-scope", false, meetCreatedHelp)
 
 	eventsSubsRenewCmd.Flags().String("ttl", "0s", "New TTL (e.g. 86400s); 0s = maximum allowed")
 }
