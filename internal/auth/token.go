@@ -372,10 +372,11 @@ var exchangeRefreshToken = func(ctx context.Context, clientID, clientSecret stri
 // saveErr is non-nil when the refresh worked but could not be stored; the
 // returned token is still usable for the current command.
 func EnsureFreshToken(ctx context.Context, clientID, clientSecret string, loaded *oauth2.Token) (token *oauth2.Token, saveErr, err error) {
-	return (Login{token: loaded}).ensureFreshToken(ctx, clientID, clientSecret)
+	login := Login{token: loaded}
+	return login.ensureFreshToken(ctx, clientID, clientSecret)
 }
 
-func (l Login) ensureFreshToken(ctx context.Context, clientID, clientSecret string) (token *oauth2.Token, saveErr, err error) {
+func (l *Login) ensureFreshToken(ctx context.Context, clientID, clientSecret string) (token *oauth2.Token, saveErr, err error) {
 	loaded := l.token
 	if loaded == nil {
 		return nil, nil, fmt.Errorf("no token")
@@ -411,7 +412,7 @@ func (l Login) ensureFreshToken(ctx context.Context, clientID, clientSecret stri
 	if loadErr != nil {
 		return nil, nil, ErrLoginRemoved
 	}
-	if !l.matches(current) {
+	if !l.acceptLocked(current) {
 		return nil, nil, ErrLoginChanged
 	}
 	if current.Valid() {

@@ -234,8 +234,16 @@ func TestLoginIDOldWriterSingleStep(t *testing.T) {
 	ts := rotationSource(t, a)
 	b := rotationToken("B")
 	rotateV144(t, a, b)
-	if tok, err := ts.Token(); err != nil || tok.RefreshToken != b.RefreshToken {
+	tok, err := ts.Token()
+	if err != nil || tok.RefreshToken != b.RefreshToken {
 		t.Fatalf("legacy one-step rotation failed: %v", err)
+	}
+	tok.Expiry = a.Expiry
+	c := rotationToken("C")
+	rotateV144(t, b, c)
+	rotateV144(t, c, rotationToken("D"))
+	if got, err := ts.Token(); got != nil || !errors.Is(err, ErrLoginChanged) {
+		t.Fatalf("missing IDs bridged multiple rotations: %v", err)
 	}
 }
 
@@ -283,6 +291,108 @@ func TestLoginIDOldWriterThenUpgrade(t *testing.T) {
 			}
 		})
 	}
+}
+
+// An older writer drops the ID on A -> B, then another command upgrades B.
+// Accepting B must move the long-running command onto that verified record.
+func TestLoginIDAfterUpgrade(t *testing.T) {
+	for _, change := range []string{"refresh then rotate", "new login", "same credential", "scopes", "account", "services", "logout"} {
+		t.Run(change, func(t *testing.T) {
+			a := startRotationTest(t)
+			ts := rotationSource(t, a)
+			b := rotationToken("B")
+			rotateV144(t, a, b)
+			TrackLogin(b)
+			got, err := ts.Token()
+			if err != nil || got.RefreshToken != b.RefreshToken {
+				t.Fatalf("initial rotation failed: %v", err)
+			}
+			got.Expiry = a.Expiry
+			want := ErrLoginChanged
+			switch change {
+			case "refresh then rotate":
+				if err := SaveToken(got); err != nil {
+					t.Fatal(err)
+				}
+				exchanges := 0
+				exchangeRefreshToken = func(_ context.Context, _, _ string, tok *oauth2.Token) (*oauth2.Token, error) {
+					exchanges++
+					if tok.RefreshToken != b.RefreshToken {
+						t.Fatal("exchanged the wrong credential")
+					}
+					return &oauth2.Token{AccessToken: "fresh", Expiry: time.Now().Add(time.Hour)}, nil
+				}
+				fresh, err := ts.Token()
+				if err != nil || fresh.RefreshToken != b.RefreshToken || exchanges != 1 {
+					t.Fatalf("B refresh failed: %v, exchanges %d", err, exchanges)
+				}
+				rotateLogin(t, b, "C", "D")
+				fresh.Expiry = a.Expiry
+				last, err := ts.Token()
+				if err != nil || last.RefreshToken != "refresh-D" || exchanges != 1 {
+					t.Fatalf("lost the upgraded login: %v, exchanges %d", err, exchanges)
+				}
+				return
+			case "new login", "same credential":
+				replacement := rotationToken("X")
+				if change == "same credential" {
+					replacement = b
+				}
+				if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", replacement); err != nil {
+					t.Fatal(err)
+				}
+				if err := SaveToken(replacement); err != nil {
+					t.Fatal(err)
+				}
+			case "logout":
+				if err := DeleteToken(); err != nil {
+					t.Fatal(err)
+				}
+				DeleteGrantedMetadata()
+				want = ErrLoginRemoved
+			default:
+				m := loginFields(t)
+				m[change] = map[string]any{
+					"account":  "other",
+					"scopes":   []string{"other"},
+					"services": map[string]string{"gmail": AccessFull},
+				}[change]
+				writeLoginFields(t, m)
+			}
+			for range 2 {
+				if tok, err := ts.Token(); tok != nil || !errors.Is(err, want) {
+					t.Fatalf("unexpected acceptance after %s: %v", change, err)
+				}
+			}
+		})
+	}
+}
+
+func TestLoginIDStillStoredAfterUpgrade(t *testing.T) {
+	a := startRotationTest(t)
+	login := TrackLogin(a)
+	check := func(want bool) {
+		t.Helper()
+		unlock, err := LockLoginState()
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer unlock()
+		if login.StillStored() != want {
+			t.Fatalf("StillStored should return %t", want)
+		}
+	}
+	b := rotationToken("B")
+	rotateV144(t, a, b)
+	TrackLogin(b)
+	check(true)
+	d := rotateLogin(t, b, "C", "D")
+	check(true)
+	if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", d); err != nil {
+		t.Fatal(err)
+	}
+	check(false)
+	check(false)
 }
 
 // If even the latest token expired, only that credential may be exchanged.

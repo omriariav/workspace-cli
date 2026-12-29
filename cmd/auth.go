@@ -188,7 +188,15 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		// disk. They describe the base authorization only if it is still
 		// the stored one: if another login finished while they were being
 		// read, they may belong to a different account.
-		if !baseAuthorization.StillStored() {
+		// Follow any verified rotation before consent, without holding the
+		// lock while the browser is open.
+		unlock, err := auth.LockLoginState()
+		if err != nil {
+			return p.PrintError(err)
+		}
+		stillStored := baseAuthorization.StillStored()
+		unlock()
+		if !stillStored {
 			return p.PrintError(fmt.Errorf("the stored authorization changed while this login was starting (another `gws auth login` or `gws auth logout` finished first), so --add was not started; run it again"))
 		}
 	}

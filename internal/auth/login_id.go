@@ -42,8 +42,8 @@ func validHex(s string, size int) bool {
 	return err == nil
 }
 
-// Login remembers the authorization a command started from, independently
-// of any later changes to the files. The zero value represents no login.
+// Login tracks the authorization a command started from across verified
+// rotations. The zero value represents no login.
 type Login struct {
 	token  *oauth2.Token
 	record *grantedAccessRecord
@@ -94,17 +94,17 @@ func (r *grantedAccessRecord) boundTo(fp string) bool {
 		(r.PreviousToken == "" || (r.PreviousToken != fp && validHex(r.PreviousToken, 8)))
 }
 
-// StillStored reports whether work begun under this login may be saved.
-// Hold the login lock across the final check and write.
-func (l Login) StillStored() bool {
+// StillStored checks the stored login and follows a verified direct
+// rotation. Hold the login lock for every check and any subsequent write.
+func (l *Login) StillStored() bool {
 	if l.record == nil {
 		return StoredAuthorizationIs(l.token)
 	}
 	current, err := LoadToken()
-	return err == nil && l.matches(current)
+	return err == nil && l.acceptLocked(current)
 }
 
-func (l Login) matches(current *oauth2.Token) bool {
+func (l *Login) acceptLocked(current *oauth2.Token) bool {
 	if l.record == nil {
 		return sameAuthorization(l.token, current)
 	}
@@ -127,8 +127,13 @@ func (l Login) matches(current *oauth2.Token) bool {
 	if !r.boundTo(now) || r.PreviousToken == "" {
 		return false
 	}
-	// v1.44.0 drops the ID on rotation. A later upgrade assigns a new
-	// one but preserves the direct predecessor, which a new login never
-	// records. Only a shared ID can bridge more than one rotation.
-	return r.PreviousToken == was || r.LoginID == start.LoginID
+	if r.PreviousToken == was {
+		// v1.44.0 drops the ID and a later upgrade assigns a new one.
+		// Keep the exact record that proved this step, together with
+		// its token, before releasing the login lock.
+		*l = Login{token: current, record: r}
+		return true
+	}
+	// Two missing IDs cannot establish continuity across several steps.
+	return r.LoginID != "" && r.LoginID == start.LoginID
 }
