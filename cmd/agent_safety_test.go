@@ -278,15 +278,21 @@ func TestIntrospection_ShowScopes(t *testing.T) {
 		t.Errorf("docs read scopes = %v, want Docs scopes", docsRead["scopes"])
 	}
 
-	// Permanent Gmail deletion needs a scope gws auth login never
-	// requests; the output must say so rather than imply the login is
-	// enough.
+	// Permanent deletion requires a separate opt-in. Neither a standard
+	// nor a read-only Gmail login is a valid suggestion for these commands.
 	for _, name := range []string{"delete", "delete-thread", "batch-delete"} {
-		del, _ := runIntrospection(t, "gmail", name, "--show-scopes")
-		extra := toStrings(del["additional_scopes"])
-		note, _ := del["additional_scopes_note"].(string)
-		if len(extra) != 1 || extra[0] != "https://mail.google.com/" || !strings.Contains(note, "GWS_ACCESS_TOKEN") {
-			t.Errorf("gmail %s --show-scopes = %v", name, del)
+		for _, flag := range []string{"--schema", "--show-scopes"} {
+			del, _ := runIntrospection(t, "gmail", name, flag)
+			extra := toStrings(del["additional_scopes"])
+			note, _ := del["additional_scopes_note"].(string)
+			if len(extra) != 1 || extra[0] != "https://mail.google.com/" ||
+				del["login"] != "gws auth login --add --services gmail --full-mailbox" || del["login_readonly"] != nil ||
+				!strings.Contains(note, "trash-thread") || !strings.Contains(note, "restricted") {
+				t.Errorf("gmail %s %s = %v", name, flag, del)
+			}
+			if flag == "--schema" && del["sensitive"] != true {
+				t.Errorf("gmail %s lost confirmation gate", name)
+			}
 		}
 	}
 	if trash, _ := runIntrospection(t, "gmail", "trash", "--show-scopes"); trash["additional_scopes"] != nil {
@@ -330,6 +336,11 @@ func TestIntrospection_ShowScopes(t *testing.T) {
 	// auth login is what requests scopes: it must not claim to use none.
 	login, _ := runIntrospection(t, "auth", "login", "--show-scopes")
 	loginNote, _ := login["note"].(string)
+	if !containsStr(toStrings(login["optional_scopes"]), mailboxURL) ||
+		containsStr(toStrings(login["scopes"]), mailboxURL) || containsStr(toStrings(login["readonly_scopes"]), mailboxURL) ||
+		!strings.Contains(loginNote, "--full-mailbox") {
+		t.Errorf("auth login should separate optional mailbox access: %v", login)
+	}
 	if len(toStrings(login["scopes"])) == 0 || len(toStrings(login["readonly_scopes"])) == 0 ||
 		!strings.Contains(loginNote, "--services") || !strings.Contains(loginNote, "--readonly") || !strings.Contains(loginNote, "--add") {
 		t.Errorf("auth login --show-scopes = %v", login)
@@ -820,14 +831,15 @@ func TestReadOnlyScopeHint(t *testing.T) {
 	if hint := readOnlyScopeHint(send, insufficient, map[string]string{"gmail": auth.AccessPartial}); strings.Contains(hint, "--readonly") {
 		t.Errorf("a login with write scopes should not be steered to --readonly: %q", hint)
 	}
-	// Permanent Gmail deletion needs a scope no login grants: the hint
-	// must say that, not recommend a login that cannot help.
-	del, _, _ := rootCmd.Find([]string{"gmail", "delete"})
-	// ...including for a login from before access levels were recorded.
-	for _, access := range []map[string]string{{"gmail": auth.AccessReadOnly}, {"gmail": auth.AccessFull}, nil} {
-		hint := readOnlyScopeHint(del, insufficient, access)
-		if !strings.Contains(hint, "https://mail.google.com/") || !strings.Contains(hint, "GWS_ACCESS_TOKEN") || strings.Contains(hint, "auth login --add") {
-			t.Errorf("gmail delete hint with %v = %q", access, hint)
+	// Even full standard Gmail access lacks permanent deletion.
+	for _, name := range []string{"delete", "delete-thread", "batch-delete"} {
+		del, _, _ := rootCmd.Find([]string{"gmail", name})
+		for _, access := range []map[string]string{{"gmail": auth.AccessReadOnly}, {"gmail": auth.AccessFull}, nil} {
+			hint := readOnlyScopeHint(del, insufficient, access)
+			if !strings.Contains(hint, "https://mail.google.com/") || !strings.Contains(hint, "trash-thread") ||
+				!strings.Contains(hint, "gws auth login --add --services gmail --full-mailbox") {
+				t.Errorf("gmail %s hint with %v = %q", name, access, hint)
+			}
 		}
 	}
 
@@ -1023,12 +1035,12 @@ func TestAuthLogin_AddPreservesUnknownScope(t *testing.T) {
 	})
 
 	// --add re-requests this scope, but no service in gws accounts for it.
-	const mail = "https://mail.google.com/"
+	const unknown = "https://www.googleapis.com/auth/unknown.write"
 	old := &oauth2.Token{AccessToken: "old", RefreshToken: "old-refresh"}
 	if err := auth.SaveToken(old); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.SaveGrantedAccess(nil, []string{mail}, "acct", old); err != nil {
+	if err := auth.SaveGrantedAccess(nil, []string{unknown}, "acct", old); err != nil {
 		t.Fatal(err)
 	}
 	getUserInfo = func(*oauth2.Token) (*oauth2api.Userinfo, error) {
@@ -1037,7 +1049,7 @@ func TestAuthLogin_AddPreservesUnknownScope(t *testing.T) {
 	oauthLogin = func(*auth.OAuthClient, context.Context) (*oauth2.Token, error) {
 		token := &oauth2.Token{AccessToken: "new", RefreshToken: "new-refresh"}
 		return token.WithExtra(map[string]interface{}{
-			"scope": "openid email profile https://www.googleapis.com/auth/tasks.readonly " + mail,
+			"scope": "openid email profile https://www.googleapis.com/auth/tasks.readonly " + unknown,
 		}), nil
 	}
 	login := &cobra.Command{}

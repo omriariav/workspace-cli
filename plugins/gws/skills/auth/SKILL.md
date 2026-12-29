@@ -26,7 +26,7 @@ If not found, install: `go install github.com/omriariav/workspace-cli/cmd/gws@la
 | Task | Command |
 |------|---------|
 | Check auth status | `gws auth status` |
-| Login (all scopes) | `gws auth login` |
+| Login (standard scopes) | `gws auth login` |
 | Login (specific services) | `gws auth login --services gmail,calendar,chat` |
 | Login read-only | `gws auth login --readonly` |
 | Login read-only for some services | `gws auth login --services gmail,drive --readonly` |
@@ -78,7 +78,7 @@ Start read-only and add write access only for the services that need it.
 ```bash
 gws auth login --readonly                       # all services unless configured
 gws auth login --services gmail,drive --readonly  # read-only, two services
-gws auth login --add --services gmail           # later: upgrade gmail to full access
+gws auth login --add --services gmail           # add standard Gmail write access
 ```
 
 - `--readonly` requests read-only scopes for the selected services. Commands
@@ -122,6 +122,22 @@ gws auth login --add --services gmail           # later: upgrade gmail to full a
   service is read-only. If a stored login has service levels but no scope
   list, `auth status` reports `read_only: false`. If both are missing,
   it omits `read_only`.
+
+### Permanent Gmail deletion
+
+Prefer `gws gmail trash` or `gws gmail trash-thread` for recoverable deletion.
+Only if the user explicitly wants permanent deletion, explain that
+`gmail delete`, `delete-thread` and `batch-delete` require
+`https://mail.google.com/`. [Google classifies it as restricted](https://developers.google.com/workspace/gmail/api/auth/scopes).
+It gives full access to the mailbox, including reading, sending and
+permanently deleting mail. Ask before requesting it.
+
+`gws auth login --add --services gmail --full-mailbox` requests this scope
+and keeps existing grants. Standard login excludes it. Once granted,
+`--add` preserves it even when adding a read-only service. Login warns
+if the user declines. Check `full_mailbox` in the login result or
+`gws auth status` when scopes are recorded. Gmail's `full` service level
+alone covers only the standard scopes.
 
 ## External Access Token
 
@@ -280,7 +296,8 @@ gws auth login [flags]
 **Flags:**
 - `--client-id string` — OAuth client ID (overrides env/config)
 - `--client-secret string` — OAuth client secret (overrides env/config)
-- `--services string` — Comma-separated services to authorize (e.g. `gmail,calendar,chat`). Omit for all scopes.
+- `--services string` — Comma-separated services to authorize (e.g. `gmail,calendar,chat`). Defaults to the configured services or all services.
+- `--full-mailbox` — Request restricted full mailbox access. Requires Gmail in the selected services and conflicts with `--readonly`.
 - `--readonly` — Request only read-only scopes for the selected services
 - `--add` — Add the selected services to the existing authorization instead of replacing it
 

@@ -55,22 +55,31 @@ var commandScopeOverrides = map[string][]string{
 	"chat find-space":  {"chat", "contacts"},
 }
 
-// commandExtraScopes lists commands whose endpoint requires a scope that
-// `gws auth login` does not request, with how to supply it.
-var commandExtraScopes = map[string]struct {
-	scopes []string
-	note   string
-}{
-	"gmail delete":        {[]string{gmailFullScope}, gmailFullScopeNote},
-	"gmail delete-thread": {[]string{gmailFullScope}, gmailFullScopeNote},
-	"gmail batch-delete":  {[]string{gmailFullScope}, gmailFullScopeNote},
+const (
+	gmailFullLogin     = "gws auth login --add --services gmail --full-mailbox"
+	gmailFullScopeNote = "Prefer gws gmail trash or gws gmail trash-thread for recoverable deletion. " +
+		"Permanent Gmail deletion requires restricted full mailbox access (" + auth.GmailFullMailboxScope + "). " +
+		"To opt in, run " + gmailFullLogin + " or supply a token with that scope via GWS_ACCESS_TOKEN."
+)
+
+type extraScope struct {
+	scope, login, note string
 }
 
-const (
-	gmailFullScope     = "https://mail.google.com/"
-	gmailFullScopeNote = "Permanent deletion requires the full Gmail scope, which gws auth login does not request. " +
-		"Supply a token that carries it through GWS_ACCESS_TOKEN, or use the trash commands instead."
-)
+var gmailMailbox = extraScope{auth.GmailFullMailboxScope, gmailFullLogin, gmailFullScopeNote}
+
+// commandExtraScopes covers endpoints that need more than a standard login.
+var commandExtraScopes = map[string]extraScope{
+	"gmail delete":        gmailMailbox,
+	"gmail delete-thread": gmailMailbox,
+	"gmail batch-delete":  gmailMailbox,
+}
+
+func addExtraScope(result map[string]interface{}, extra extraScope) {
+	result["additional_scopes"] = []string{extra.scope}
+	result["additional_scopes_note"] = extra.note
+	result["login"] = extra.login
+}
 
 // scopeServicesFor returns the scope services a command uses.
 func scopeServicesFor(cmd *cobra.Command) []string {
@@ -204,6 +213,9 @@ func commandSchema(cmd *cobra.Command) map[string]interface{} {
 		schema["sensitive"] = true
 		schema["effect"] = effect
 	}
+	if extra, ok := commandExtraScopes[commandKey(cmd)]; ok {
+		addExtraScope(schema, extra)
+	}
 	// Commands that need confirmation only when a flag is used. Reported
 	// statically: --schema never looks at the other flag values.
 	if rule, ok := conditionalSensitive[commandKey(cmd)]; ok {
@@ -245,10 +257,10 @@ func commandScopes(cmd *cobra.Command) map[string]interface{} {
 		result["services"] = all
 		result["scopes"] = auth.ScopesForServices(all)
 		result["readonly_scopes"] = auth.ReadOnlyScopesForServices(all)
-		result["note"] = "auth login requests the scopes of the services named by --services (every service when omitted). " +
+		result["optional_scopes"] = []string{auth.GmailFullMailboxScope}
+		result["note"] = "auth login uses --services, the configured services, or all services by default. " +
 			"--readonly requests only their read-only scopes. --add also re-requests the scopes the stored login already holds. " +
-			"`scopes` and `readonly_scopes` here list the most a login can request; " +
-			"run `gws <service> <command> --show-scopes` for one service."
+			"Adding --full-mailbox requires Gmail and conflicts with --readonly. " + gmailFullScopeNote
 		return result
 	}
 	// `hooks test` (and the hooks it exercises) can run read-only Workspace
@@ -281,18 +293,16 @@ func commandScopes(cmd *cobra.Command) map[string]interface{} {
 	}
 	result["scopes"] = auth.ScopesForServices(services)
 	result["readonly_scopes"] = auth.ReadOnlyScopesForServices(services)
-	// Some endpoints need a scope `gws auth login` never requests. Say so,
-	// or the login suggested below would look like it is enough.
+	result["login_note"] = "--add keeps the services already authorized; without it, a login replaces the stored authorization."
 	if extra, ok := commandExtraScopes[commandKey(cmd)]; ok {
-		result["additional_scopes"] = extra.scopes
-		result["additional_scopes_note"] = extra.note
+		addExtraScope(result, extra)
+		return result
 	}
 	joined := strings.Join(services, ",")
 	// Suggested logins use --add so that following them extends the
 	// stored authorization instead of replacing it.
 	result["login"] = fmt.Sprintf("gws auth login --add --services %s", joined)
 	result["login_readonly"] = fmt.Sprintf("gws auth login --add --services %s --readonly", joined)
-	result["login_note"] = "--add keeps the services already authorized; without it, a login replaces the stored authorization."
 	return result
 }
 
@@ -307,10 +317,9 @@ func readOnlyScopeHint(cmd *cobra.Command, err error, access map[string]string) 
 	if !strings.Contains(strings.ToLower(err.Error()), "insufficient") {
 		return ""
 	}
-	// Some endpoints need a scope no gws login requests. Suggesting a
-	// login for those would send the user through consent for nothing.
+	// Even a full standard login can lack an opt-in scope.
 	if extra, ok := commandExtraScopes[commandKey(cmd)]; ok {
-		return fmt.Sprintf("Hint: this command needs %s. %s", strings.Join(extra.scopes, ", "), extra.note)
+		return "Hint: " + extra.note
 	}
 
 	// The rest needs to know what the login holds; a login from before

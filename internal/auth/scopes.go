@@ -4,6 +4,10 @@ import "strings"
 
 const scopePrefix = "https://www.googleapis.com/auth/"
 
+// GmailFullMailboxScope allows permanent deletion. Keep this opt-in scope
+// out of ServiceScopes, which also supplies the default login.
+const GmailFullMailboxScope = "https://mail.google.com/"
+
 // ServiceScopes maps each service to its required Google API scopes.
 var ServiceScopes = map[string][]string{
 	"gmail":    {"gmail.readonly", "gmail.send", "gmail.modify", "gmail.settings.basic", "gmail.settings.sharing"},
@@ -130,6 +134,9 @@ func scopesFromMap(table map[string][]string, services []string) []string {
 // deterministic so aliases (e.g. `people` ↔ `contacts`) always resolve to
 // the canonical name first.
 func ServiceForScope(scope string) string {
+	if scope == GmailFullMailboxScope {
+		return "gmail"
+	}
 	short := strings.TrimPrefix(scope, scopePrefix)
 	order := []string{"gmail", "calendar", "drive", "docs", "sheets", "slides", "tasks", "chat", "forms", "contacts", "people", "groups", "keep", "driveactivity", "events", "userinfo"}
 	for _, svc := range order {
