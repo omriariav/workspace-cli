@@ -368,6 +368,45 @@ func TestLoginIDOldWriterThenUpgrade(t *testing.T) {
 	}
 }
 
+// A direct A -> B can hide a new login that reused A. Only an unbroken
+// login ID lets the command follow two more rotations without seeing D.
+func TestLoginIDAfterDirectRotation(t *testing.T) {
+	for _, scenario := range []string{"same login", "new login", "v1.44.0 login"} {
+		t.Run(scenario, func(t *testing.T) {
+			a := startRotationTest(t)
+			ts := rotationSource(t, a)
+			if scenario != "same login" {
+				if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", a); err != nil {
+					t.Fatal(err)
+				}
+				if scenario == "v1.44.0 login" {
+					m := loginFields(t)
+					delete(m, "login_id")
+					writeLoginFields(t, m)
+				}
+				if err := SaveToken(a); err != nil {
+					t.Fatal(err)
+				}
+			}
+			b := rotateLogin(t, a, "B")
+			got, err := ts.Token()
+			if err != nil || got.RefreshToken != b.RefreshToken {
+				t.Fatalf("direct rotation failed: %v", err)
+			}
+			got.Expiry = a.Expiry
+			e := rotateLogin(t, b, "D", "E")
+			got, err = ts.Token()
+			if scenario == "same login" {
+				if err != nil || got.RefreshToken != e.RefreshToken {
+					t.Fatalf("lost a continuous login: %v", err)
+				}
+			} else if got != nil || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("followed unseen rotations of a replacement login: %v", err)
+			}
+		})
+	}
+}
+
 // An older writer drops the ID on A -> B, then another command upgrades B.
 // Accepting B must move the long-running command onto that verified record.
 func TestLoginIDAfterUpgrade(t *testing.T) {
@@ -401,13 +440,16 @@ func TestLoginIDAfterUpgrade(t *testing.T) {
 				if err != nil || fresh.RefreshToken != b.RefreshToken || exchanges != 1 {
 					t.Fatalf("B refresh failed: %v, exchanges %d", err, exchanges)
 				}
-				rotateLogin(t, b, "C", "D")
+				c := rotateLogin(t, b, "C")
 				fresh.Expiry = a.Expiry
 				last, err := ts.Token()
-				if err != nil || last.RefreshToken != "refresh-D" || exchanges != 1 {
-					t.Fatalf("lost the upgraded login: %v, exchanges %d", err, exchanges)
+				if err != nil || last.RefreshToken != c.RefreshToken || exchanges != 1 {
+					t.Fatalf("lost the direct rotation: %v, exchanges %d", err, exchanges)
 				}
-				return
+				// A later direct step with matching IDs must not restore
+				// the ability to follow multiple unseen rotations.
+				last.Expiry = a.Expiry
+				rotateLogin(t, c, "D", "E")
 			case "new login", "same credential":
 				replacement := rotationToken("X")
 				if change == "same credential" {
@@ -461,7 +503,9 @@ func TestLoginIDStillStoredAfterUpgrade(t *testing.T) {
 	rotateV144(t, a, b)
 	TrackLogin(b)
 	check(true)
-	d := rotateLogin(t, b, "C", "D")
+	c := rotateLogin(t, b, "C")
+	check(true)
+	d := rotateLogin(t, c, "D")
 	check(true)
 	if err := SaveGrantedAccess(map[string]string{"gmail": AccessReadOnly}, []string{"scope"}, "account", d); err != nil {
 		t.Fatal(err)

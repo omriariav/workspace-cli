@@ -45,8 +45,9 @@ func validHex(s string, size int) bool {
 // Login tracks the authorization a command started from across verified
 // rotations. The zero value represents no login.
 type Login struct {
-	token  *oauth2.Token
-	record *grantedAccessRecord
+	token      *oauth2.Token
+	record     *grantedAccessRecord
+	directOnly bool
 }
 
 // TrackLogin captures a token-bound identity before a command starts work.
@@ -136,14 +137,20 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 	if !r.boundTo(now) || r.PreviousToken == "" {
 		return false
 	}
+	sharedID := r.LoginID != "" && r.LoginID == start.LoginID
 	if r.PreviousToken == was {
+		// A legacy rotation and a new login reusing the same token
+		// can look identical. Once continuity is lost, require a
+		// direct predecessor for every later rotation in this command.
+		if !sharedID {
+			l.directOnly = true
+		}
 		// v1.44.0 drops the ID. We may be first to see the rotation.
 		// Even if saving the ID fails, the predecessor proves this
 		// step and the untagged record still guards the grant.
 		r.ensureLoginIDLocked()
-		*l = Login{token: current, record: r}
+		l.token, l.record = current, r
 		return true
 	}
-	// Two missing IDs cannot establish continuity across several steps.
-	return r.LoginID != "" && r.LoginID == start.LoginID
+	return !l.directOnly && sharedID
 }
