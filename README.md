@@ -725,6 +725,11 @@ make tidy       # Tidy go modules
 |------|-------------|----------|
 | `~/.config/gws/config.yaml` | `0600` | OAuth client ID/secret, preferences |
 | `~/.config/gws/token.json` | `0600` | OAuth access/refresh tokens |
+| `~/.config/gws/granted_access.json` | `0600` | Granted access, account and a random local login ID |
+
+A running command can follow multiple refresh-token rotations of the same login. Each login gets a new ID, even for the same account and scopes. The first command that tracks an older login adds an ID to its matching access record under the login lock. No new consent is needed.
+
+Older versions such as v1.44.0 discard the ID when rewriting the record. Without a shared ID, a command can recognize only the same token or one recorded rotation. If it reports a changed login, check `gws auth status` before retrying. A missing or damaged record cannot establish continuity across several rotations.
 
 **Note:** After upgrading `gws` to a version with new features (e.g., Docs/Slides write commands), you may need to re-authenticate to grant the new OAuth scopes:
 

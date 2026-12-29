@@ -134,7 +134,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	var existingAccess map[string]string
 	// The authorization this login starts from. --add extends it, so it
 	// must still be the stored one when the result is saved.
-	var baseAuthorization *oauth2.Token
+	var baseAuthorization auth.Login
 	if add {
 		// --add is for adding specific services. Without a selection it
 		// would fall back to every service and ask for full access to all
@@ -149,11 +149,11 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		// The token that refresh returns is the base for everything that
 		// follows; it is not re-read from disk, where another login could
 		// have replaced it in the meantime. nil when nothing is stored.
-		var err error
-		baseAuthorization, err = refreshStoredToken()
+		base, err := refreshStoredToken()
 		if err != nil {
 			return p.PrintError(fmt.Errorf("could not refresh the stored authorization (%v), so --add was not started; run `gws auth login` without --add to replace it", err))
 		}
+		baseAuthorization = auth.TrackLogin(base)
 		existingAccess = existingGrantedAccess()
 	}
 	access := mergeGrantedAccess(existingAccess, services, readOnly)
@@ -188,7 +188,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 		// disk. They describe the base authorization only if it is still
 		// the stored one: if another login finished while they were being
 		// read, they may belong to a different account.
-		if !auth.StoredAuthorizationIs(baseAuthorization) {
+		if !baseAuthorization.StillStored() {
 			return p.PrintError(fmt.Errorf("the stored authorization changed while this login was starting (another `gws auth login` or `gws auth logout` finished first), so --add was not started; run it again"))
 		}
 	}
@@ -272,7 +272,7 @@ func runLogin(cmd *cobra.Command, args []string) error {
 	// silently drop whatever it added.
 	// A refresh-token rotation by a concurrent command is the same login
 	// and does not count as a change.
-	if add && !auth.StoredAuthorizationIs(baseAuthorization) {
+	if add && !baseAuthorization.StillStored() {
 		return p.PrintError(fmt.Errorf("the stored authorization changed while this login was in progress (another `gws auth login` finished first), so this one was not saved; run the --add login again"))
 	}
 
