@@ -73,18 +73,27 @@ func TrackLogin(token *oauth2.Token) Login {
 			return base
 		}
 		r = readGrantedRecordFor(token)
-		if !r.boundTo(fp) {
+		if !r.boundTo(fp) || !r.ensureLoginIDLocked() {
 			return base
-		}
-		if r.LoginID == "" {
-			r.LoginID = newLoginID()
-			if saveGrantedRecord(*r) != nil {
-				return base
-			}
 		}
 	}
 	base.record = r
 	return base
+}
+
+// Call only with the login lock and a verified current record. Never
+// trust a generated ID that another command cannot read from disk.
+func (r *grantedAccessRecord) ensureLoginIDLocked() bool {
+	if r.LoginID != "" {
+		return true
+	}
+	tagged := *r
+	tagged.LoginID = newLoginID()
+	if saveGrantedRecord(tagged) != nil {
+		return false
+	}
+	*r = tagged
+	return true
 }
 
 // A record written ahead of the token during a rotation can still serve
@@ -128,9 +137,10 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 		return false
 	}
 	if r.PreviousToken == was {
-		// v1.44.0 drops the ID and a later upgrade assigns a new one.
-		// Keep the exact record that proved this step, together with
-		// its token, before releasing the login lock.
+		// v1.44.0 drops the ID. We may be first to see the rotation.
+		// Even if saving the ID fails, the predecessor proves this
+		// step and the untagged record still guards the grant.
+		r.ensureLoginIDLocked()
 		*l = Login{token: current, record: r}
 		return true
 	}

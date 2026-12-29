@@ -247,6 +247,81 @@ func TestLoginIDOldWriterSingleStep(t *testing.T) {
 	}
 }
 
+// The first observer of a legacy rotation can be the command already
+// running. A later starter must share its ID through the next check.
+func TestLoginIDFollowBeforeUpgrade(t *testing.T) {
+	for _, caller := range []string{"token source", "incremental login"} {
+		t.Run(caller, func(t *testing.T) {
+			a := startRotationTest(t)
+			b := rotationToken("B")
+			var check func()
+			if caller == "token source" {
+				ts := rotationSource(t, a)
+				check = func() {
+					t.Helper()
+					got, err := ts.Token()
+					if err != nil || got.RefreshToken != b.RefreshToken {
+						t.Fatalf("could not reuse B: %v", err)
+					}
+					got.Expiry = a.Expiry
+				}
+			} else {
+				login := TrackLogin(a)
+				check = func() {
+					t.Helper()
+					unlock, err := LockLoginState()
+					if err != nil {
+						t.Fatal(err)
+					}
+					defer unlock()
+					if !login.StillStored() {
+						t.Fatal("incremental login lost its base")
+					}
+				}
+			}
+			rotateV144(t, a, b)
+			check()
+			first := loginFields(t)
+			rotationSource(t, b)
+			check()
+			if first["login_id"] == nil || first["login_id"] != loginFields(t)["login_id"] ||
+				first["previous_token"] != tokenFingerprint(a) {
+				t.Fatal("first observer did not persist a stable ID and predecessor")
+			}
+		})
+	}
+}
+
+func TestLoginIDFollowWriteFailure(t *testing.T) {
+	a := startRotationTest(t)
+	ts := rotationSource(t, a)
+	b := rotationToken("B")
+	rotateV144(t, a, b)
+	original := saveGrantedRecord
+	t.Cleanup(func() { saveGrantedRecord = original })
+	writes := 0
+	saveGrantedRecord = func(grantedAccessRecord) error {
+		writes++
+		return os.ErrPermission
+	}
+	for range 2 {
+		got, err := ts.Token()
+		if err != nil || got.RefreshToken != b.RefreshToken {
+			t.Fatalf("could not reuse B after failed ID write: %v", err)
+		}
+		got.Expiry = a.Expiry
+	}
+	if writes != 1 || loginFields(t)["login_id"] != nil {
+		t.Fatal("expected one failed upgrade and no stored ID")
+	}
+	c := rotationToken("C")
+	rotateV144(t, b, c)
+	rotateV144(t, c, rotationToken("D"))
+	if got, err := ts.Token(); got != nil || !errors.Is(err, ErrLoginChanged) {
+		t.Fatalf("failed upgrade bridged multiple rotations: %v", err)
+	}
+}
+
 func TestLoginIDOldWriterThenUpgrade(t *testing.T) {
 	for _, change := range []string{"direct", "another rotation", "new login", "changed grant"} {
 		t.Run(change, func(t *testing.T) {

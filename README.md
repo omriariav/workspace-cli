@@ -729,7 +729,9 @@ make tidy       # Tidy go modules
 
 A running command can follow multiple refresh-token rotations of the same login. Each login gets a new ID, even for the same account and scopes. The first command that tracks an older login adds an ID to its matching access record under the login lock. No new consent is needed.
 
-When v1.44.0 rotates a refresh token, it drops the login ID but records which token it replaced. A running command can follow that one rotation even if another command has since assigned a new ID, provided the account, scopes and service access still match. A new login clears that history. Following multiple rotations requires a shared login ID and a matching access record. If a command reports a changed login, check `gws auth status` before retrying.
+When v1.44.0 rotates a refresh token, it drops the login ID but records which token it replaced. A running command can follow that one rotation if the account, scopes and service access still match. It assigns a new ID under the login lock or uses the one another command already assigned. A new login clears the rotation history. Following multiple unseen rotations requires a shared login ID and a matching access record.
+
+If the command cannot save the ID, it can still follow the verified rotation. If another command later adds an ID to that same token, the first command may report a changed login. Check `gws auth status` before retrying.
 
 **Note:** After upgrading `gws` to a version with new features (e.g., Docs/Slides write commands), you may need to re-authenticate to grant the new OAuth scopes:
 
