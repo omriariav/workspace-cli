@@ -128,8 +128,10 @@ base64-decoded `data` payload.
 - In `service-account-dwd` mode, use `--meet-created-scope` on `create` or
   `update` only for Meet spaces the app created. It selects
   `meetings.space.created` instead of `meetings.space.readonly` for that
-  request. With OAuth or `GWS_ACCESS_TOKEN`, the token and its scopes
-  stay unchanged.
+  write. With only `meetings.space.created`, you can create a subscription
+  but cannot manage it afterward. Even `update` first reads the subscription
+  with all default event scopes. With OAuth or `GWS_ACCESS_TOKEN`, the
+  token and its scopes stay unchanged.
 - Renew before expiry: subscriptions with `--include-resource-data` expire
   sooner. `renew` with the default `--ttl 0s` requests the maximum.
 - In `service-account-app` mode, stick to individual Chat space targets;

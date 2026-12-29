@@ -248,7 +248,7 @@ used in these modes and fails fast with guidance.
 | `gws events subscriptions list` | List subscriptions (`--event-type` required by the API, `--target` optional, raw `--filter`, `--max`) |
 | `gws events subscriptions get <id>` | Get a subscription |
 | `gws events subscriptions create` | Create a subscription (`--target`, `--event-types`, `--topic projects/P/topics/T`, `--include-resource-data`, `--ttl`, `--meet-created-scope`) |
-| `gws events subscriptions update <id>` | Update event types and/or TTL (`--event-types`, `--ttl`) |
+| `gws events subscriptions update <id>` | Update event types and/or TTL (`--event-types`, `--ttl`, `--meet-created-scope`) |
 | `gws events subscriptions renew <id>` | Extend expiration (`--ttl`, default `0s` = maximum) |
 | `gws events subscriptions delete <id>` | Delete a subscription |
 | `gws events subscriptions reactivate <id>` | Reactivate a suspended subscription |
@@ -260,10 +260,17 @@ file (`google.workspace.drive.file.v3.added` etc.) and permission events,
 and Meet conference/participant/recording/transcript/smartNote events.
 Notifications are delivered to an **existing** Pub/Sub topic in the
 subscription's Cloud project — `gws` never creates or modifies topics.
-Credentials are minted with the least-privilege documented scopes per
-subscription class; under `service-account-app`, only individual Chat
-space subscriptions are allowed and read-state is rejected (its app-wide
-variant is Developer Preview).
+In `service-account-app` mode, only individual Chat space subscriptions
+are allowed and `gws` rejects read-state events.
+
+**Meet with domain-wide delegation.** In `service-account-dwd` mode, a client
+granted only `meetings.space.created` can use `create --meet-created-scope`
+for spaces the app created, but it cannot manage the subscription with
+`gws` afterward. [Google accepts either Meet scope for these methods](https://developers.google.com/workspace/events/guides/auth).
+`gws` requests the default Chat, Drive and Meet scopes together for `list`,
+`get`, `delete` and the lookup before `update`, `renew` or `reactivate`.
+The flag affects only the write on `create` or `update`. Meet renewals and
+reactivations request `meetings.space.readonly` for the write.
 
 ### Gmail
 

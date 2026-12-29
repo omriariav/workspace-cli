@@ -123,8 +123,8 @@ func TestPlanSubscription_UserAuthScopes(t *testing.T) {
 			[]string{"https://www.googleapis.com/auth/chat.users.readstate.readonly"},
 		},
 		{
-			// Locks the exact Drive mapping: drive.metadata, NOT
-			// drive.metadata.readonly (unsupported for subscriptions).
+			// drive.metadata covers both classes. drive.metadata.readonly
+			// covers only permission events in this subscription.
 			"drive file and permission events use drive.metadata",
 			"//drive.googleapis.com/files/F1",
 			[]string{

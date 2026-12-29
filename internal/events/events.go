@@ -103,23 +103,22 @@ var previewEventHints = []struct{ prefix, reason string }{
 
 const scopePrefix = "https://www.googleapis.com/auth/"
 
-// Least-privilege user-auth scope per event class.
+// Default user-auth scope per event class.
 var userScopeByClass = map[string]string{
 	classChatSpace:      scopePrefix + "chat.spaces.readonly",
 	classChatMembership: scopePrefix + "chat.memberships.readonly",
 	classChatMessage:    scopePrefix + "chat.messages.readonly",
 	classChatReaction:   scopePrefix + "chat.messages.reactions.readonly",
 	classChatReadState:  scopePrefix + "chat.users.readstate.readonly",
-	// Drive subscriptions accept drive, drive.file, drive.readonly, and
-	// drive.metadata — drive.metadata.readonly is not in the supported
-	// set, so drive.metadata is the least-broad supported scope.
+	// Both Drive classes accept drive.metadata. Google also lists
+	// drive.metadata.readonly for permission events but omits it for file events.
+	// https://developers.google.com/workspace/events/guides/auth
 	classDriveFile:       scopePrefix + "drive.metadata",
 	classDrivePermission: scopePrefix + "drive.metadata",
 	classMeet:            scopePrefix + "meetings.space.readonly",
 }
 
-// MeetCreatedScope is the narrower Meet scope covering only meeting spaces
-// the authenticated user created.
+// MeetCreatedScope covers only meeting spaces created by the app.
 const MeetCreatedScope = scopePrefix + "meetings.space.created"
 
 // Least-privilege app-auth (admin-approved Chat app) scope per event class.
@@ -260,16 +259,12 @@ func PlanSubscription(target string, eventTypes []string, authMode string, meetC
 // operations under app auth.
 const ChatBotScope = scopePrefix + "chat.bot"
 
-// ReadLifecycleScopes returns the scopes for read/delete lifecycle
-// operations (list, get, delete), where the subscription's event class is
-// irrelevant. User modes use the union of least-privilege user-auth event
-// scopes; app mode uses chat.bot per the official contract.
+// ReadLifecycleScopes returns the scopes for list, get and delete. DWD
+// requests all default user scopes. App mode uses chat.bot. OAuth reuses
+// its token regardless of the returned scopes.
 //
-// Mutating operations (create, update/renew, reactivate) never use this:
-// they must go through PlanSubscription with the subscription's exact
-// target and event types so only the matching granular scope(s) are
-// minted — under app auth, callers first Get the existing subscription
-// with chat.bot to derive that plan.
+// Update, renew and reactivate use these scopes for the initial Get,
+// then use PlanSubscription to select scopes for the write.
 func ReadLifecycleScopes(authMode string) []string {
 	if authMode == auth.AuthModeApp {
 		return []string{ChatBotScope}
