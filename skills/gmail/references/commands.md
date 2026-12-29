@@ -324,6 +324,14 @@ No additional flags. Restores the message to its previous location.
 
 ## gws gmail delete
 
+This command, `batch-delete` and `delete-thread` require
+[restricted full mailbox access](https://developers.google.com/workspace/gmail/api/auth/scopes)
+(`https://mail.google.com/`). Prefer `trash` or `trash-thread`.
+Ask the user for permission before running
+`gws auth login --add --services gmail --full-mailbox`. It also requests
+the standard Gmail scopes. For a read-only Gmail user, approval adds
+permission to send mail, modify messages and manage Gmail settings.
+
 Permanently deletes a Gmail message. This action cannot be undone.
 
 ```

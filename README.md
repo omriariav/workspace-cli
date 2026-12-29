@@ -62,7 +62,7 @@ Google publishes two Workspace command-line tools of its own, and one of them sh
 - **14 Google services** — Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat, Contacts, Groups, Keep, Forms, Workspace Events, Custom Search.
 - **Scriptable output** — `--format json` (default), `--format yaml`, `--format text` for human-readable tables, or `--quiet` to suppress output.
 - **OAuth2 + PKCE** — Secure browser-based auth with automatic token refresh and `0600` file permissions.
-- **Single auth flow** — Authenticate once to access all services; scopes based on `--services` flag, config, or all by default.
+- **Single auth flow** — Choose services with `--services` or config. The default covers all services and excludes permanent Gmail deletion.
 - **Least-privilege options** — read-only login, per-command scope and schema introspection, and an opt-in confirmation gate for commands that send, share, or delete.
 - **Lazy clients** — Service clients are initialized on-demand with mutex protection.
 
@@ -115,7 +115,7 @@ Add `--format text` for human-readable output, or `--format yaml` for YAML.
 
 | Command | Description |
 |---------|-------------|
-| `gws auth login` | Authenticate via OAuth2 + PKCE (`--services`, `--readonly`, `--add`) |
+| `gws auth login` | Authenticate via OAuth2 + PKCE (`--services`, `--readonly`, `--add`, `--full-mailbox`) |
 | `gws auth status` | Show current auth status and email (or the configured service-account mode) |
 | `gws auth logout` | Remove stored credentials |
 
@@ -143,6 +143,28 @@ Read-only scopes can still authorize [Workspace Events subscriptions](https://de
   `drive.metadata`. Google also accepts `drive.readonly` from a read-only
   `drive` login, even without `events`. To add that scope to an existing
   login, run `gws auth login --add --services drive --readonly`.
+
+#### Permanent Gmail deletion
+
+Prefer `gws gmail trash` or `gws gmail trash-thread` so you can recover mail.
+`gmail delete`, `delete-thread` and `batch-delete` bypass Trash. They require
+`https://mail.google.com/`, a [restricted scope](https://developers.google.com/workspace/gmail/api/auth/scopes)
+that gives full access to your mailbox, including reading, sending and
+permanently deleting mail. To opt in and keep your other services, run
+
+```bash
+gws auth login --add --services gmail --full-mailbox
+```
+
+This login also requests the standard Gmail scopes. If you had read-only
+Gmail access, granting them adds permission to send mail, modify messages
+and manage Gmail settings. Gmail must be selected and `--readonly` is
+incompatible with `--full-mailbox`.
+The default login excludes this scope. Once granted, `--add` preserves it
+even when adding a read-only service. Login warns if you decline it.
+Check `full_mailbox` in the login result. `gws auth status` shows this field
+only when the stored login has a recorded scope list. The Gmail service
+level `full` covers the standard Gmail scopes only.
 
 #### External access token
 
@@ -267,12 +289,12 @@ reactivations request `meetings.space.readonly` for the write.
 | `gws gmail archive-thread <id>` | Archive all messages in thread (archives + marks read) |
 | `gws gmail trash <id>` | Move message to trash |
 | `gws gmail untrash <id>` | Remove message from trash |
-| `gws gmail delete <id>` | Permanently delete message |
+| `gws gmail delete <id>` | Permanently delete message ([full mailbox access](#permanent-gmail-deletion)) |
 | `gws gmail batch-modify` | Modify labels on multiple messages (`--ids`, `--add-labels`, `--remove-labels`) |
-| `gws gmail batch-delete` | Permanently delete multiple messages (`--ids`) |
+| `gws gmail batch-delete` | Permanently delete multiple messages (`--ids`, [full mailbox access](#permanent-gmail-deletion)) |
 | `gws gmail trash-thread <id>` | Move thread to trash |
 | `gws gmail untrash-thread <id>` | Remove thread from trash |
-| `gws gmail delete-thread <id>` | Permanently delete thread |
+| `gws gmail delete-thread <id>` | Permanently delete thread ([full mailbox access](#permanent-gmail-deletion)) |
 | `gws gmail label-info <id>` | Get label details |
 | `gws gmail create-label` | Create label (`--name`, `--visibility`, `--list-visibility`) |
 | `gws gmail update-label` | Update label (`--id`, `--name`, `--visibility`, `--list-visibility`) |
