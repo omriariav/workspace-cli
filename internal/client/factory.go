@@ -127,9 +127,9 @@ func NewFactory(ctx context.Context) (*Factory, error) {
 		fmt.Fprintf(os.Stderr, "Warning: the refreshed login could not be saved (%v); if later commands fail to authenticate, run `gws auth login` again\n", saveErr)
 	}
 
-	// Refresh (if needed) and save under the login lock, so concurrent
-	// commands never race each other's refresh.
-	token, saveErr, err := auth.EnsureFreshToken(ctx, clientID, clientSecret, token)
+	// Track the login before the initial refresh as well as later ones.
+	ts := auth.GuardedTokenSource(ctx, clientID, clientSecret, token, warnSaveFailed)
+	token, err = ts.Token()
 	if errors.Is(err, auth.ErrLoginChanged) || errors.Is(err, auth.ErrLoginRemoved) || errors.Is(err, auth.ErrRefreshBusy) || errors.Is(err, auth.ErrRefreshLockUnavailable) {
 		// Not "run gws auth login": the stored login is fine, and logging
 		// in again would not help.
@@ -138,11 +138,6 @@ func NewFactory(ctx context.Context) (*Factory, error) {
 	if err != nil {
 		return nil, fmt.Errorf("token expired, run: gws auth login")
 	}
-	if saveErr != nil {
-		warnSaveFailed(saveErr)
-	}
-	// Refreshes later in the same command take the same guarded path.
-	ts := auth.GuardedTokenSource(ctx, clientID, clientSecret, token, warnSaveFailed)
 
 	return &Factory{
 		ctx:         ctx,
