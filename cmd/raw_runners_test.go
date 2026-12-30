@@ -110,7 +110,7 @@ func TestGmailListRaw_AllAggregatesAndDropsToken(t *testing.T) {
 	})
 
 	out, err := captureStdout(t, func() error {
-		return runGmailListRaw(cmd, svc, "ignored-by-params", 0, true, false) // fetchAll=true
+		return newGmailListReads(t.Context(), waitForGmailRead).runGmailListRaw(cmd, svc, "ignored-by-params", 0, true, false) // fetchAll=true
 	})
 	if err != nil {
 		t.Fatalf("runner err: %v", err)
@@ -160,7 +160,7 @@ func TestGmailListRaw_QuietSuppressesOutput(t *testing.T) {
 
 	cmd := makeCmd(t, map[string]string{"raw": "true"})
 	out, err := captureStdout(t, func() error {
-		return runGmailListRaw(cmd, svc, "", 10, false, true)
+		return newGmailListReads(t.Context(), waitForGmailRead).runGmailListRaw(cmd, svc, "", 10, false, true)
 	})
 	if err != nil {
 		t.Fatalf("runner err: %v", err)
