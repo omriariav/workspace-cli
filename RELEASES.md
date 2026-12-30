@@ -1,5 +1,23 @@
 # Releases
 
+## v1.45.0
+
+**Gmail permissions and search, read-only access and Workspace Events subscriptions**
+
+- **Permanent Gmail deletion** ([#242](https://github.com/omriariav/workspace-cli/pull/242)). Prefer `gws gmail trash` or `trash-thread` for recoverable deletion. The commands `gmail delete`, `delete-thread` and `batch-delete` bypass Trash and require restricted access to the whole mailbox. To request it while keeping existing grants, use `gws auth login --add --services gmail --full-mailbox`. This also asks for Gmail send, modify and settings permissions, even if you previously had read-only access. Agents must ask the user before running this login.
+- **Read-only access** ([#237](https://github.com/omriariav/workspace-cli/pull/237)). `gws auth login` and `gws auth status` now check every granted scope when reporting `read_only`. A write scope or an unrecognized scope kept by `--add` makes it `false`, even if every listed service is read-only.
+- **Gmail search** ([#238](https://github.com/omriariav/workspace-cli/pull/238), [#244](https://github.com/omriariav/workspace-cli/pull/244)). Help and the Gmail skill now explain that `gws gmail list` includes sent and archived mail and excludes Spam and Trash by default. Use `--query "in:inbox"` for inbox threads. Each thread's `message_id` points to its latest message, which may be a later reply. Use `gws gmail thread <thread-id>` to find the matching message's `id` before acting on it.
+- **Workspace Events** ([#239](https://github.com/omriariav/workspace-cli/pull/239), [#240](https://github.com/omriariav/workspace-cli/pull/240)). The scope hint and skills explain that read-only `events` access covers Chat and Meet. For Drive file and permission subscriptions, the hint now suggests `gws auth login --add --services drive --readonly` when Drive access is missing.
+- **Meet subscriptions** ([#241](https://github.com/omriariav/workspace-cli/pull/241)). Help now explains that a delegated client granted only `meetings.space.created` can use `--meet-created-scope` to create subscriptions for spaces the app created. Managing them through `gws` requires additional scopes, even for the initial lookup on `update`. The flag leaves stored OAuth grants unchanged.
+
+**Upgrade notes**
+
+- `gws auth login` now reports `full_mailbox`. If you decline the new scope, login can succeed with a warning and `full_mailbox: false`. `gws auth status` shows the field for a stored OAuth login only when scopes were recorded. The Gmail service level `full` alone does not establish permission to delete permanently.
+- `--full-mailbox` requires Gmail and conflicts with `--readonly`. After you grant mailbox access, `--add` preserves it.
+- For the three permanent delete commands, `--show-scopes` now returns a `login` command with `--full-mailbox` and omits `login_readonly`. The updated `additional_scopes_note` tells agents to ask before requesting this wider access. `--schema` adds `additional_scopes`, `additional_scopes_note` and `login`.
+- In `gws auth status`, `read_only: true` means the recorded scopes are all known read-only or sign-in scopes. These can still authorize Workspace Events subscriptions. With service levels but no recorded scopes, the value is `false`. With neither, the field is absent.
+- These changes leave the default login scopes and exit codes unchanged.
+
 ## v1.44.0
 
 **Agent Safety: Least-Privilege Login, External Tokens, Introspection, Confirmation Gate, Suggest-Time**
