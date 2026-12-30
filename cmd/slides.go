@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -220,6 +221,62 @@ Supports alignment, line spacing, and paragraph spacing.`,
 	RunE: runSlidesUpdateParagraphStyle,
 }
 
+// Slides BulletGlyphPreset values, with the API default first.
+var slidesBulletPresets = []string{
+	"BULLET_DISC_CIRCLE_SQUARE",
+	"BULLET_DIAMONDX_ARROW3D_SQUARE",
+	"BULLET_CHECKBOX",
+	"BULLET_ARROW_DIAMOND_DISC",
+	"BULLET_STAR_CIRCLE_SQUARE",
+	"BULLET_ARROW3D_CIRCLE_SQUARE",
+	"BULLET_LEFTTRIANGLE_DIAMOND_DISC",
+	"BULLET_DIAMONDX_HOLLOWDIAMOND_SQUARE",
+	"BULLET_DIAMOND_CIRCLE_SQUARE",
+	"NUMBERED_DIGIT_ALPHA_ROMAN",
+	"NUMBERED_DIGIT_ALPHA_ROMAN_PARENS",
+	"NUMBERED_DIGIT_NESTED",
+	"NUMBERED_UPPERALPHA_ALPHA_ROMAN",
+	"NUMBERED_UPPERROMAN_UPPERALPHA_DIGIT",
+	"NUMBERED_ZERODIGIT_ALPHA_ROMAN",
+}
+
+func newSlidesBulletsCmd(name string, service func(context.Context) (*slides.Service, error)) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:  name + " <presentation-id>",
+		Args: cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runSlidesBullets(cmd, args[0], service)
+		},
+	}
+	if name == "add-bullets" {
+		cmd.Short = "Add a bulleted or numbered list"
+		cmd.Long = `Add bullets or numbering to every paragraph overlapping the text range.
+Slides counts leading tabs to set each paragraph's nesting level, then removes
+those tabs. Text indexes can shift. Refresh them before another range edit.
+
+Valid presets
+  ` + strings.Join(slidesBulletPresets, "\n  ")
+		cmd.Flags().String("preset", slidesBulletPresets[0], "Bullet or numbering preset")
+	} else {
+		cmd.Short = "Remove bullets or numbering"
+		cmd.Long = `Remove bullets or numbering from every paragraph overlapping the text range.
+Slides adds indentation to preserve the visual nesting of each paragraph.`
+	}
+	cmd.Long += `
+
+Text indexes count Unicode code units. Omit both bounds for all text.
+Use --from alone to continue to the end or --to alone to start at zero.
+Choose exactly one target. Use --object-id for a shape or --table-id with
+both --row and --col for a table cell.`
+	cmd.Flags().String("object-id", "", "Shape ID (mutually exclusive with --table-id)")
+	cmd.Flags().String("table-id", "", "Table ID (requires --row and --col)")
+	cmd.Flags().Int64("from", 0, "Start text index (zero-based, inclusive)")
+	cmd.Flags().Int64("to", 0, "End text index (exclusive, defaults to end of text)")
+	cmd.Flags().Int64("row", -1, "Table cell row (zero-based, required with --table-id)")
+	cmd.Flags().Int64("col", -1, "Table cell column (zero-based, required with --table-id)")
+	return cmd
+}
+
 var slidesUpdateShapeCmd = &cobra.Command{
 	Use:   "update-shape <presentation-id>",
 	Short: "Modify shape properties",
@@ -309,6 +366,8 @@ func init() {
 	slidesCmd.AddCommand(slidesUpdateTableCellCmd)
 	slidesCmd.AddCommand(slidesUpdateTableBorderCmd)
 	slidesCmd.AddCommand(slidesUpdateParagraphStyleCmd)
+	slidesCmd.AddCommand(newSlidesBulletsCmd("add-bullets", newSlidesService))
+	slidesCmd.AddCommand(newSlidesBulletsCmd("remove-bullets", newSlidesService))
 	slidesCmd.AddCommand(slidesUpdateShapeCmd)
 	slidesCmd.AddCommand(slidesReorderSlidesCmd)
 	slidesCmd.AddCommand(slidesUpdateSlideBackgroundCmd)
@@ -2652,6 +2711,94 @@ func runSlidesUpdateParagraphStyle(cmd *cobra.Command, args []string) error {
 		"object_id":       objectID,
 		"fields_updated":  fields,
 	})
+}
+
+func newSlidesService(ctx context.Context) (*slides.Service, error) {
+	factory, err := client.NewFactory(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return factory.Slides()
+}
+
+func runSlidesBullets(cmd *cobra.Command, presentationID string, service func(context.Context) (*slides.Service, error)) error {
+	flags := cmd.Flags()
+	objectID, _ := flags.GetString("object-id")
+	tableID, _ := flags.GetString("table-id")
+	if strings.TrimSpace(presentationID) == "" {
+		return usageErrorf("presentation ID must not be empty")
+	}
+	if flags.Changed("object-id") && flags.Changed("table-id") {
+		return usageErrorf("--object-id and --table-id are mutually exclusive")
+	}
+	if strings.TrimSpace(objectID) == "" && strings.TrimSpace(tableID) == "" {
+		return usageErrorf("must specify --object-id or --table-id")
+	}
+	from, _ := flags.GetInt64("from")
+	to, _ := flags.GetInt64("to")
+	if from < 0 || to < 0 {
+		return usageErrorf("--from and --to must be non-negative")
+	}
+	textRange := &slides.Range{Type: "ALL"}
+	if flags.Changed("to") {
+		if to <= from {
+			return usageErrorf("--to must be greater than --from")
+		}
+		textRange = &slides.Range{Type: "FIXED_RANGE", StartIndex: &from, EndIndex: &to}
+	} else if flags.Changed("from") {
+		textRange = &slides.Range{Type: "FROM_START_INDEX", StartIndex: &from}
+	}
+
+	result := map[string]any{"status": "updated", "presentation_id": presentationID}
+	var cell *slides.TableCellLocation
+	if tableID != "" {
+		row, _ := flags.GetInt64("row")
+		col, _ := flags.GetInt64("col")
+		if row < 0 {
+			return usageErrorf("--row is required when using --table-id (valid values: 0 or greater)")
+		}
+		if col < 0 {
+			return usageErrorf("--col is required when using --table-id (valid values: 0 or greater)")
+		}
+		objectID = tableID
+		cell = &slides.TableCellLocation{RowIndex: row, ColumnIndex: col, ForceSendFields: []string{"RowIndex", "ColumnIndex"}}
+		result["table_id"] = tableID
+		result["row"], result["col"] = row, col
+	} else {
+		if flags.Changed("row") || flags.Changed("col") {
+			return usageErrorf("--row and --col require --table-id")
+		}
+		result["object_id"] = objectID
+	}
+
+	req := &slides.Request{}
+	if cmd.Name() == "add-bullets" {
+		preset, _ := flags.GetString("preset")
+		if !slices.Contains(slidesBulletPresets, preset) {
+			return usageErrorf("invalid --preset %q (see slides add-bullets --help for valid presets)", preset)
+		}
+		req.CreateParagraphBullets = &slides.CreateParagraphBulletsRequest{
+			ObjectId: objectID, TextRange: textRange, CellLocation: cell, BulletPreset: preset,
+		}
+		result["bullet_preset"] = preset
+	} else {
+		req.DeleteParagraphBullets = &slides.DeleteParagraphBulletsRequest{
+			ObjectId: objectID, TextRange: textRange, CellLocation: cell,
+		}
+	}
+
+	p := GetPrinter()
+	svc, err := service(cmd.Context())
+	if err != nil {
+		return p.PrintError(err)
+	}
+	_, err = svc.Presentations.BatchUpdate(presentationID, &slides.BatchUpdatePresentationRequest{
+		Requests: []*slides.Request{req},
+	}).Context(cmd.Context()).Do()
+	if err != nil {
+		return p.PrintError(fmt.Errorf("failed to apply %s: %w", cmd.Name(), err))
+	}
+	return p.Print(result)
 }
 
 func runSlidesUpdateShape(cmd *cobra.Command, args []string) error {

@@ -517,6 +517,8 @@ func TestSlidesCommands(t *testing.T) {
 		{"update-table-cell"},
 		{"update-table-border"},
 		{"update-paragraph-style"},
+		{"add-bullets"},
+		{"remove-bullets"},
 		{"update-shape"},
 		{"reorder-slides"},
 		{"update-slide-background"},
