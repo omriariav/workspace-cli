@@ -16,6 +16,7 @@ import (
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/omriariav/workspace-cli/internal/client"
 	"github.com/omriariav/workspace-cli/internal/printer"
@@ -616,7 +617,8 @@ func runGmailListWithService(cmd *cobra.Command, svc *gmail.Service, reads *gmai
 					}
 				default:
 					serverError := apiErr.Code >= 500 && apiErr.Code < 600
-					stop = apiErr.Header.Get("Retry-After") != "" || (budgetSpent && serverError)
+					after := gmailRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
+					stop = after > 0 || (budgetSpent && serverError)
 				}
 			}
 			if firstFailure == nil {

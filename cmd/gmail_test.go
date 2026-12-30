@@ -3504,6 +3504,30 @@ func TestGmailListPartial(t *testing.T) {
 	}
 }
 
+func TestGmailListRetryAfter(t *testing.T) {
+	for _, tc := range []struct{ name, header string }{
+		{"malformed", "in two minutes"},
+		{"past date", "Sun, 06 Nov 1994 08:49:37 GMT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := gmailFailure("threads/a", 503, "backendError")
+			failure.after = tc.header
+			steps := []gmailStep{{path: "threads", body: gmailIDs}}
+			for range 9 {
+				steps = append(steps, failure)
+			}
+			got := gmailListRun(t, append(steps, gmailStep{path: "threads/b", body: gmailDetail}))
+			checkGmailIncomplete(t, got, ExitTransient, []string{"b"}, []string{"a"})
+		})
+	}
+	t.Run("wait exceeds budget", func(t *testing.T) {
+		failure := gmailFailure("threads/a", 503, "backendError")
+		failure.after = "181"
+		got := gmailListRun(t, []gmailStep{{path: "threads", body: gmailIDs}, failure})
+		checkGmailIncomplete(t, got, ExitTransient, nil, []string{"a", "b"})
+	})
+}
+
 func TestGmailListServerOutage(t *testing.T) {
 	var ids, threads []string
 	for i := range 40 {
