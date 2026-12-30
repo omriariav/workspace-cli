@@ -3504,6 +3504,33 @@ func TestGmailListPartial(t *testing.T) {
 	}
 }
 
+func TestGmailListServerOutage(t *testing.T) {
+	var ids, threads []string
+	for i := range 40 {
+		id := fmt.Sprintf("t%d", i)
+		ids = append(ids, id)
+		threads = append(threads, fmt.Sprintf(`{"id":%q}`, id))
+	}
+	steps := []gmailStep{{path: "threads", body: `{"threads":[` + strings.Join(threads, ",") + `]}`}}
+	// The first lookup uses the full wait budget in eight retries.
+	for range 9 {
+		steps = append(steps, gmailFailure("threads/t0", 503, "backendError"))
+	}
+	t.Run("outage continues", func(t *testing.T) {
+		// gmailSequence checks the exact 11 requests, including the ID page.
+		got := gmailListRun(t, append(steps, gmailFailure("threads/t1", 502, "badGateway")), "--all")
+		checkGmailIncomplete(t, got, ExitTransient, nil, ids)
+	})
+	t.Run("one bad thread", func(t *testing.T) {
+		reads := steps
+		for _, id := range ids[1:] {
+			reads = append(reads, gmailStep{path: "threads/" + id, body: gmailDetail})
+		}
+		got := gmailListRun(t, reads, "--all")
+		checkGmailIncomplete(t, got, ExitTransient, ids[1:], ids[:1])
+	})
+}
+
 func TestGmailListReadFailure(t *testing.T) {
 	for _, tc := range []struct {
 		code   int

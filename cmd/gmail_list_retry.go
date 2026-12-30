@@ -84,6 +84,10 @@ func gmailRetryAfter(header string, now time.Time) time.Duration {
 	return 0
 }
 
+func (r *gmailListReads) exhausted() bool {
+	return r.retries >= maxGmailListRetries || r.waited >= maxGmailListWait
+}
+
 // Retry the same SDK read, preserving page tokens and request options.
 // A successful read resets the backoff, but does not replenish the budget.
 func gmailListRead[T any](r *gmailListReads, do func(...googleapi.CallOption) (*T, error)) (*T, error) {
@@ -98,7 +102,7 @@ func gmailListRead[T any](r *gmailListReads, do func(...googleapi.CallOption) (*
 		}
 		remaining := maxGmailListWait - r.waited
 		after := gmailRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
-		if r.retries >= maxGmailListRetries || remaining <= 0 || after > remaining {
+		if r.exhausted() || after > remaining {
 			return nil, err
 		}
 		backoff := min((time.Second<<attempt)+rand.N(time.Second), 64*time.Second, remaining)

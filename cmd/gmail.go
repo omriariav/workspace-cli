@@ -594,6 +594,8 @@ func runGmailListWithService(cmd *cobra.Command, svc *gmail.Service, reads *gmai
 	var notFound, incomplete []string
 	var firstFailure error
 	for i, thread := range allThreads {
+		// If this lookup spends the last retry, still try the next thread.
+		budgetSpent := reads.exhausted()
 		call := svc.Users.Threads.Get("me", thread.Id).Format("metadata").MetadataHeaders("Subject", "From", "Date")
 		threadDetail, err := gmailListRead(reads, call.Context(reads.ctx).Do)
 		if err != nil {
@@ -613,7 +615,8 @@ func runGmailListWithService(cmd *cobra.Command, svc *gmail.Service, reads *gmai
 						return p.PrintError(failure)
 					}
 				default:
-					stop = apiErr.Header.Get("Retry-After") != ""
+					serverError := apiErr.Code >= 500 && apiErr.Code < 600
+					stop = apiErr.Header.Get("Retry-After") != "" || (budgetSpent && serverError)
 				}
 			}
 			if firstFailure == nil {
