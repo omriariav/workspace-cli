@@ -6,20 +6,24 @@ import (
 	"crypto/rand"
 	"encoding/base64"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"mime"
+	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"sort"
 	"strings"
+	"time"
 
 	"github.com/omriariav/workspace-cli/internal/client"
 	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/spf13/cobra"
 	"golang.org/x/net/html"
 	"google.golang.org/api/gmail/v1"
+	"google.golang.org/api/googleapi"
 )
 
 var gmailCmd = &cobra.Command{
@@ -39,6 +43,12 @@ Each thread's message_id points to its latest message. An earlier message
 may have matched --query. Use gws gmail thread <thread-id> to find the
 matching message's id.
 
+If a listed thread disappears (404), its ID appears in not_found_thread_ids.
+The entire listing allows up to 12 retries and three minutes of waiting.
+If a listing page fails or Gmail denies access on the first thread lookup,
+the command returns only an error. For other unresolved lookups, it exits
+nonzero and returns readable threads, incomplete_count and
+incomplete_thread_ids, even with --all.
 Use --raw to list individual messages.`,
 	RunE: runGmailList,
 }
@@ -112,7 +122,9 @@ var gmailArchiveThreadCmd = &cobra.Command{
 	Use:   "archive-thread <thread-id>",
 	Short: "Archive all messages in a thread",
 	Long: `Archives all messages in a Gmail thread by removing the INBOX label
-and marking them as read.
+and marking them as read. Check the exit code and the archived, failed and
+total counts. If any update fails, the status is partial or failed and the
+command exits nonzero. Each message update is attempted once.
 
 Examples:
   gws gmail archive-thread 18abc123`,
@@ -330,6 +342,14 @@ var gmailLinksCmd = &cobra.Command{
 	RunE:  runGmailLinks,
 }
 
+func addGmailListFlags(cmd *cobra.Command) {
+	cmd.Flags().Int64("max", 10, "Maximum number of results (use --all for unlimited)")
+	cmd.Flags().String("query", "", "Gmail search query (e.g., 'is:unread', 'from:someone@example.com')")
+	cmd.Flags().Bool("all", false, "Fetch all matching results (may take time for large result sets)")
+	cmd.Flags().Bool("include-labels", false, "Include Gmail label IDs in output")
+	addRawParamsFlags(cmd)
+}
+
 func init() {
 	rootCmd.AddCommand(gmailCmd)
 	gmailCmd.AddCommand(gmailListCmd)
@@ -345,12 +365,7 @@ func init() {
 	gmailCmd.AddCommand(gmailReplyCmd)
 	gmailCmd.AddCommand(gmailForwardCmd)
 
-	// List flags
-	gmailListCmd.Flags().Int64("max", 10, "Maximum number of results (use --all for unlimited)")
-	gmailListCmd.Flags().String("query", "", "Gmail search query (e.g., 'is:unread', 'from:someone@example.com')")
-	gmailListCmd.Flags().Bool("all", false, "Fetch all matching results (may take time for large result sets)")
-	gmailListCmd.Flags().Bool("include-labels", false, "Include Gmail label IDs in output")
-	addRawParamsFlags(gmailListCmd)
+	addGmailListFlags(gmailListCmd)
 	addRawParamsFlags(gmailThreadCmd)
 
 	// Send flags
@@ -482,7 +497,7 @@ func init() {
 
 func runGmailList(cmd *cobra.Command, args []string) error {
 	p := GetPrinter()
-	ctx := context.Background()
+	ctx := cmd.Context()
 
 	factory, err := client.NewFactory(ctx)
 	if err != nil {
@@ -494,6 +509,11 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 		return p.PrintError(err)
 	}
 
+	return runGmailListWithService(cmd, svc, newGmailListReads(ctx, waitForGmailRead))
+}
+
+func runGmailListWithService(cmd *cobra.Command, svc *gmail.Service, reads *gmailListReads) error {
+	p := GetPrinter()
 	maxResults, _ := cmd.Flags().GetInt64("max")
 	query, _ := cmd.Flags().GetString("query")
 	fetchAll, _ := cmd.Flags().GetBool("all")
@@ -504,7 +524,7 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 		// explicitly set it; otherwise we leave the API response
 		// verbatim (the --raw contract is "no modifications").
 		maxExplicit := cmd.Flags().Changed("max")
-		return runGmailListRaw(cmd, svc, query, maxResults, fetchAll, maxExplicit)
+		return reads.runGmailListRaw(cmd, svc, query, maxResults, fetchAll, maxExplicit)
 	}
 
 	// Gmail API has a hard limit of 500 results per request
@@ -536,7 +556,7 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 			call = call.PageToken(pageToken)
 		}
 
-		resp, err := call.Do()
+		resp, err := gmailListRead(reads, call.Context(reads.ctx).Do)
 		if err != nil {
 			return p.PrintError(fmt.Errorf("failed to list threads: %w", err))
 		}
@@ -544,8 +564,8 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 		allThreads = append(allThreads, resp.Threads...)
 
 		// Progress indicator for multi-page fetches (to stderr)
-		if resp.NextPageToken != "" && (fetchAll || maxResults > apiMaxPerPage) {
-			fmt.Fprintf(os.Stderr, "Fetched page %d (%d threads so far)...\n", pageNum, len(allThreads))
+		if reads.progress != nil && resp.NextPageToken != "" && (fetchAll || maxResults > apiMaxPerPage) {
+			fmt.Fprintf(reads.progress, "Fetched page %d (%d threads so far)...\n", pageNum, len(allThreads))
 		}
 
 		// Check if we should continue
@@ -567,10 +587,50 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 
 	// Format results
 	results := make([]map[string]interface{}, 0, len(allThreads))
-	for _, thread := range allThreads {
-		// Get thread details for snippet and subject
-		threadDetail, err := svc.Users.Threads.Get("me", thread.Id).Format("metadata").MetadataHeaders("Subject", "From", "Date").Do()
+	for i, thread := range allThreads {
+		if thread == nil || thread.Id == "" {
+			return p.PrintError(fmt.Errorf("missing thread ID at position %d", i+1))
+		}
+	}
+	var notFound, incomplete []string
+	var firstFailure error
+	for i, thread := range allThreads {
+		// If this lookup spends the last retry, still try the next thread.
+		budgetSpent := reads.exhausted()
+		call := svc.Users.Threads.Get("me", thread.Id).Format("metadata").MetadataHeaders("Subject", "From", "Date")
+		threadDetail, err := gmailListRead(reads, call.Context(reads.ctx).Do)
 		if err != nil {
+			failure := fmt.Errorf("failed to read thread %s: %w", thread.Id, err)
+			// Keep going after a thread-specific failure. Stop on lost access,
+			// exhausted quota, a server-requested pause or a transport error.
+			stop := true
+			var apiErr *googleapi.Error
+			if errors.As(err, &apiErr) {
+				switch apiErr.Code {
+				case http.StatusNotFound:
+					// A thread can disappear between threads.list and threads.get.
+					notFound = append(notFound, thread.Id)
+					continue
+				case http.StatusUnauthorized, http.StatusForbidden, http.StatusTooManyRequests:
+					if i == 0 && !retryGmailListError(apiErr) {
+						return p.PrintError(failure)
+					}
+				default:
+					serverError := apiErr.Code >= 500 && apiErr.Code < 600
+					after := gmailRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
+					stop = after > 0 || (budgetSpent && serverError)
+				}
+			}
+			if firstFailure == nil {
+				firstFailure = failure
+			}
+			incomplete = append(incomplete, thread.Id)
+			if stop {
+				for _, pending := range allThreads[i+1:] {
+					incomplete = append(incomplete, pending.Id)
+				}
+				break
+			}
 			continue
 		}
 
@@ -587,8 +647,11 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 			threadInfo["message_id"] = latestMsg.Id
 
 			// Headers from first message (thread subject/sender)
-			msg := threadDetail.Messages[0]
-			for _, header := range msg.Payload.Headers {
+			var headers []*gmail.MessagePartHeader
+			if payload := threadDetail.Messages[0].Payload; payload != nil {
+				headers = payload.Headers
+			}
+			for _, header := range headers {
 				switch header.Name {
 				case "Subject":
 					threadInfo["subject"] = header.Value
@@ -618,10 +681,22 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 		results = append(results, threadInfo)
 	}
 
-	return p.Print(map[string]interface{}{
-		"threads": results,
-		"count":   len(results),
-	})
+	out := map[string]any{"threads": results, "count": len(results)}
+	if len(notFound) > 0 {
+		out["not_found_thread_ids"] = notFound
+	}
+	if firstFailure != nil {
+		out["status"] = "incomplete"
+		out["incomplete_count"] = len(incomplete)
+		out["incomplete_thread_ids"] = incomplete
+	}
+	if err := p.Print(out); err != nil {
+		return err
+	}
+	if firstFailure != nil {
+		return p.PrintError(firstFailure)
+	}
+	return nil
 }
 
 // runGmailListRaw implements `gmail list --raw`. It routes through
@@ -629,7 +704,7 @@ func runGmailList(cmd *cobra.Command, args []string) error {
 // emits the SDK response struct as JSON. --all aggregates the `messages`
 // field across pages and drops nextPageToken; the final shape is
 // {"messages":[...], "resultSizeEstimate":N}.
-func runGmailListRaw(cmd *cobra.Command, svc *gmail.Service, query string, maxResults int64, fetchAll, maxExplicit bool) error {
+func (reads *gmailListReads) runGmailListRaw(cmd *cobra.Command, svc *gmail.Service, query string, maxResults int64, fetchAll, maxExplicit bool) error {
 	p := GetPrinter()
 	params, perr := parseParams(cmd)
 	if perr != nil {
@@ -712,7 +787,7 @@ func runGmailListRaw(cmd *cobra.Command, svc *gmail.Service, query string, maxRe
 			call = call.LabelIds(labelIds...)
 		}
 
-		resp, err := call.Do()
+		resp, err := gmailListRead(reads, call.Context(reads.ctx).Do)
 		if err != nil {
 			return p.PrintError(fmt.Errorf("failed to list messages: %w", err))
 		}
@@ -725,8 +800,8 @@ func runGmailListRaw(cmd *cobra.Command, svc *gmail.Service, query string, maxRe
 			aggregated.ResultSizeEstimate = resp.ResultSizeEstimate
 		}
 
-		if resp.NextPageToken != "" && (fetchAll || maxResults > apiMaxPerPage) {
-			fmt.Fprintf(os.Stderr, "Fetched page %d (%d messages so far)...\n", pageNum, len(aggregated.Messages))
+		if reads.progress != nil && resp.NextPageToken != "" && (fetchAll || maxResults > apiMaxPerPage) {
+			fmt.Fprintf(reads.progress, "Fetched page %d (%d messages so far)...\n", pageNum, len(aggregated.Messages))
 		}
 
 		if resp.NextPageToken == "" {
@@ -1208,7 +1283,7 @@ func runGmailArchive(cmd *cobra.Command, args []string) error {
 
 func runGmailArchiveThread(cmd *cobra.Command, args []string) error {
 	p := GetPrinter()
-	ctx := context.Background()
+	ctx := cmd.Context()
 
 	factory, err := client.NewFactory(ctx)
 	if err != nil {
@@ -1220,36 +1295,55 @@ func runGmailArchiveThread(cmd *cobra.Command, args []string) error {
 		return p.PrintError(err)
 	}
 
-	threadID := args[0]
+	return runGmailArchiveThreadWithService(ctx, svc, args[0], p)
+}
 
+func runGmailArchiveThreadWithService(ctx context.Context, svc *gmail.Service, threadID string, p printer.Printer) error {
 	// Fetch thread with minimal format to get message IDs
-	thread, err := svc.Users.Threads.Get("me", threadID).Format("minimal").Do()
+	thread, err := svc.Users.Threads.Get("me", threadID).Format("minimal").Context(ctx).Do()
 	if err != nil {
 		return p.PrintError(fmt.Errorf("failed to get thread: %w", err))
 	}
 
 	archived := 0
 	failed := 0
+	var firstFailure error
 	for _, msg := range thread.Messages {
 		// Remove INBOX and UNREAD labels
 		req := &gmail.ModifyMessageRequest{
 			RemoveLabelIds: []string{"INBOX", "UNREAD"},
 		}
-		_, err := svc.Users.Messages.Modify("me", msg.Id, req).Do()
+		_, err := svc.Users.Messages.Modify("me", msg.Id, req).Context(ctx).Do()
 		if err != nil {
+			if firstFailure == nil {
+				firstFailure = fmt.Errorf("failed to archive message %s: %w", msg.Id, err)
+			}
 			failed++
 			continue
 		}
 		archived++
 	}
 
-	return p.Print(map[string]interface{}{
-		"status":    "archived",
+	status := "archived"
+	if failed > 0 {
+		status = "partial"
+		if archived == 0 {
+			status = "failed"
+		}
+	}
+	if err := p.Print(map[string]interface{}{
+		"status":    status,
 		"thread_id": threadID,
 		"archived":  archived,
 		"failed":    failed,
 		"total":     len(thread.Messages),
-	})
+	}); err != nil {
+		return err
+	}
+	if firstFailure != nil {
+		return p.PrintError(firstFailure)
+	}
+	return nil
 }
 
 func runGmailTrash(cmd *cobra.Command, args []string) error {

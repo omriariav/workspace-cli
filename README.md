@@ -276,7 +276,7 @@ reactivations request `meetings.space.readonly` for the write.
 
 | Command | Description |
 |---------|-------------|
-| `gws gmail list` | List threads with `thread_id` and `message_id` (`--max`, `--query`, `--all`, `--include-labels`, `--raw`, `--params`). Under `--raw` switches to `users.messages.list` shape. |
+| `gws gmail list` | List threads with `thread_id` and `message_id` (`--max`, `--query`, `--all`, `--include-labels`, `--raw`, `--params`). Under `--raw` switches to `users.messages.list` shape. Incomplete thread results exit nonzero and include `incomplete_count` and `incomplete_thread_ids`, even with `--all`. Threads that disappeared (404) appear in `not_found_thread_ids`. |
 | `gws gmail read <id>` | Read message body and headers |
 | `gws gmail thread [id]` | Read full thread conversation (`--raw`, `--params`; id may be supplied via `--params id`) |
 | `gws gmail send` | Send email (`--to`, `--subject`, `--body`, `--cc`, `--bcc`, `--thread-id`, `--reply-to-message-id`, `--attachment`) |
@@ -286,7 +286,7 @@ reactivations request `meetings.space.readonly` for the write.
 | `gws gmail labels` | List all labels |
 | `gws gmail label <id>` | Add/remove labels (`--add`, `--remove`) |
 | `gws gmail archive <id>` | Archive message (remove from inbox) |
-| `gws gmail archive-thread <id>` | Archive all messages in thread (archives + marks read) |
+| `gws gmail archive-thread <id>` | Archive and mark messages as read. Check `archived`, `failed` and `total`. Any failed update sets `status` to `partial` or `failed` and exits nonzero. |
 | `gws gmail trash <id>` | Move message to trash |
 | `gws gmail untrash <id>` | Remove message from trash |
 | `gws gmail delete <id>` | Permanently delete message ([full mailbox access](#permanent-gmail-deletion)) |
@@ -525,6 +525,8 @@ reactivations request `meetings.space.readonly` for the write.
 | `gws slides update-table-cell <id>` | Style cell (`--table-id`, `--row`, `--col`, `--background-color`) |
 | `gws slides update-table-border <id>` | Style border (`--table-id`, `--row`, `--col`, `--border`, `--color`) |
 | `gws slides update-paragraph-style <id>` | Paragraph style (`--object-id`, `--alignment`, `--line-spacing`) |
+| `gws slides add-bullets <id>` | Add native bullets or numbering to a shape (`--object-id`) or cell (`--table-id --row --col`). Supports `--preset`, `--from` and `--to`. |
+| `gws slides remove-bullets <id>` | Remove list markers and keep indentation in a shape (`--object-id`) or cell (`--table-id --row --col`). Supports `--from` and `--to`. |
 | `gws slides update-shape <id>` | Shape properties (`--object-id`, `--background-color`, `--outline-color`) |
 | `gws slides reorder-slides <id>` | Reorder slides (`--slide-ids`, `--to`) |
 | `gws slides update-slide-background <id>` | Set slide background (`--slide-id/--slide-number`, `--color` or `--image-url`) |
