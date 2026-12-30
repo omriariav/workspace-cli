@@ -5,14 +5,23 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/omriariav/workspace-cli/internal/printer"
+	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
+	"golang.org/x/oauth2"
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/option"
 )
@@ -3299,5 +3308,467 @@ func TestGmailLinks_RunnerLevel(t *testing.T) {
 	second := parsedLinks[1].(map[string]interface{})
 	if second["href"] != "https://example.com/attached" {
 		t.Errorf("second link href: %v", second["href"])
+	}
+}
+
+type gmailStep struct {
+	path   string
+	page   string
+	status int
+	body   string
+	after  string
+}
+
+func gmailFailure(path string, status int, reason string) gmailStep {
+	return gmailStep{path: path, status: status, body: fmt.Sprintf(`{"error":{"code":%d,"message":"request refused","errors":[{"reason":%q}]}}`, status, reason)}
+}
+
+func gmailSequence(t *testing.T, steps []gmailStep) *gmail.Service {
+	t.Helper()
+	isolateConfig(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var calls atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		n := int(calls.Add(1))
+		if n > len(steps) {
+			t.Errorf("unexpected request %d: %s %s", n, r.Method, r.URL)
+			http.Error(w, "unexpected request", 400)
+			return
+		}
+		step := steps[n-1]
+		method := "GET"
+		if strings.HasSuffix(step.path, "/modify") {
+			method = "POST"
+			var body gmail.ModifyMessageRequest
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil || !reflect.DeepEqual(body.RemoveLabelIds, []string{"INBOX", "UNREAD"}) || len(body.AddLabelIds) != 0 {
+				t.Errorf("unexpected modify request: %v, %v", body.RemoveLabelIds, err)
+			}
+		}
+		if r.Method != method || r.URL.Path != "/gmail/v1/users/me/"+step.path || r.URL.Query().Get("pageToken") != step.page {
+			t.Errorf("request %d: got %s %s, want %s %s page %q", n, r.Method, r.URL, method, step.path, step.page)
+		}
+		w.Header().Set("Content-Type", "application/json")
+		if step.after != "" {
+			w.Header().Set("Retry-After", step.after)
+		}
+		if step.status != 0 {
+			w.WriteHeader(step.status)
+		}
+		_, _ = io.WriteString(w, step.body)
+	}))
+	t.Cleanup(func() {
+		server.Close()
+		if n := int(calls.Load()); n != len(steps) {
+			t.Errorf("made %d requests, want %d", n, len(steps))
+		}
+	})
+	svc, err := gmail.NewService(t.Context(), option.WithEndpoint(server.URL+"/"), option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "fake"})))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return svc
+}
+
+type gmailRun struct {
+	out, stderr string
+	err         error
+	waits       []time.Duration
+}
+
+func gmailListRun(t *testing.T, steps []gmailStep, args ...string) (result gmailRun) {
+	t.Helper()
+	svc := gmailSequence(t, steps)
+	prevQuiet := quiet
+	defer func() { quiet = prevQuiet }()
+	cmd := &cobra.Command{Use: "list", SilenceUsage: true, SilenceErrors: true}
+	addGmailListFlags(cmd)
+	cmd.Flags().BoolVar(&quiet, "quiet", false, "")
+	cmd.Flags().String("format", "json", "")
+	if err := viper.BindPFlag("format", cmd.Flags().Lookup("format")); err != nil {
+		t.Fatal(err)
+	}
+	cmd.RunE = func(cmd *cobra.Command, _ []string) error {
+		reads := newGmailListReads(cmd.Context(), func(_ context.Context, d time.Duration) error {
+			result.waits = append(result.waits, d)
+			return nil
+		})
+		return runGmailListWithService(cmd, svc, reads)
+	}
+	cmd.SetArgs(args)
+	result.stderr = captureStderrStr(t, func() {
+		result.out, result.err = captureStdout(t, func() error { return cmd.ExecuteContext(t.Context()) })
+	})
+	return result
+}
+
+const gmailIDs = `{"threads":[{"id":"a"},{"id":"b"}]}`
+const gmailDetail = `{"messages":[{"id":"old","payload":{"headers":[{"name":"Subject","value":"Subject"}]},"labelIds":["Z"]},{"id":"latest","labelIds":["A","Z"]}]}`
+
+func TestGmailRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.December, 30, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"seconds", " 61 ", 61 * time.Second},
+		{"HTTP date", now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{"past date", now.Add(-time.Minute).Format(http.TimeFormat), -time.Minute},
+		{"malformed", "in two minutes", 0},
+		{"empty", "", 0},
+		{"duration overflow", "9223372037", math.MaxInt64},
+		{"integer overflow", "18446744073709551616", math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gmailRetryAfter(tc.header, now); got != tc.want {
+				t.Errorf("gmailRetryAfter(%q) = %v, want %v", tc.header, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestGmailListReadRecovery(t *testing.T) {
+	for _, tc := range []struct {
+		code   int
+		reason string
+	}{
+		{429, "rateLimitExceeded"}, {403, "rateLimitExceeded"}, {403, "userRateLimitExceeded"},
+		{500, "backendError"}, {501, "serverError"}, {502, "badGateway"}, {503, "unavailable"}, {504, "timeout"},
+	} {
+		t.Run(fmt.Sprintf("%d/%s", tc.code, tc.reason), func(t *testing.T) {
+			refused := gmailFailure("threads/b", tc.code, tc.reason)
+			refused.after = "61"
+			got := gmailListRun(t, []gmailStep{
+				gmailFailure("threads", tc.code, tc.reason), {path: "threads", body: gmailIDs},
+				{path: "threads/a", body: gmailDetail}, refused, {path: "threads/b", body: gmailDetail},
+			}, "--max", "2", "--include-labels")
+			if got.err != nil || got.stderr != "" || len(got.waits) != 2 || got.waits[0] < time.Second || got.waits[0] >= 2*time.Second || got.waits[1] != 61*time.Second {
+				t.Fatalf("got %+v", got)
+			}
+			var data struct {
+				Count   int
+				Threads []struct {
+					Thread  string `json:"thread_id"`
+					Message string `json:"message_id"`
+					Labels  []string
+					Subject string
+				}
+			}
+			if err := json.Unmarshal([]byte(got.out), &data); err != nil || data.Count != 2 || len(data.Threads) != 2 || data.Threads[0].Thread != "a" || data.Threads[1].Thread != "b" || data.Threads[1].Message != "latest" || data.Threads[0].Subject != "Subject" || !reflect.DeepEqual(data.Threads[0].Labels, []string{"A", "Z"}) {
+				t.Errorf("bad result %s, %v", got.out, err)
+			}
+		})
+	}
+}
+
+func checkGmailIncomplete(t *testing.T, got gmailRun, exit int, read, unread []string) {
+	t.Helper()
+	var data struct {
+		Status  string
+		Count   int
+		Threads []struct {
+			ID string `json:"thread_id"`
+		}
+		Incomplete int      `json:"incomplete_count"`
+		IDs        []string `json:"incomplete_thread_ids"`
+	}
+	if err := json.Unmarshal([]byte(got.out), &data); err != nil {
+		t.Fatalf("missing partial result: %v, stderr %s", err, got.stderr)
+	}
+	var ids []string
+	for _, thread := range data.Threads {
+		ids = append(ids, thread.ID)
+	}
+	if data.Status != "incomplete" || data.Count != len(read) || !reflect.DeepEqual(ids, read) || data.Incomplete != len(unread) || !reflect.DeepEqual(data.IDs, unread) {
+		t.Errorf("unexpected partial result %s", got.out)
+	}
+	if resolveExitError(got.err, io.Discard) != exit || !json.Valid([]byte(got.stderr)) || !strings.Contains(got.stderr, "thread "+unread[0]) || !strings.Contains(got.stderr, "request refused") {
+		t.Errorf("error %v, stderr %q", got.err, got.stderr)
+	}
+}
+
+func TestGmailListPartial(t *testing.T) {
+	for _, args := range [][]string{{"--max", "4"}, {"--all"}} {
+		t.Run(args[0], func(t *testing.T) {
+			steps := []gmailStep{
+				{path: "threads", body: `{"threads":[{"id":"a"},{"id":"b"},{"id":"c"},{"id":"d"}]}`},
+				{path: "threads/a", body: gmailDetail},
+			}
+			for range 9 {
+				steps = append(steps, gmailFailure("threads/b", 503, "backendError"))
+			}
+			steps = append(steps, gmailStep{path: "threads/c", body: gmailDetail}, gmailFailure("threads/d", 400, "invalidArgument"))
+			got := gmailListRun(t, steps, args...)
+			checkGmailIncomplete(t, got, ExitTransient, []string{"a", "c"}, []string{"b", "d"})
+		})
+	}
+}
+
+func TestGmailListRetryAfter(t *testing.T) {
+	for _, tc := range []struct{ name, header string }{
+		{"malformed", "in two minutes"},
+		{"past date", "Sun, 06 Nov 1994 08:49:37 GMT"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			failure := gmailFailure("threads/a", 503, "backendError")
+			failure.after = tc.header
+			steps := []gmailStep{{path: "threads", body: gmailIDs}}
+			for range 9 {
+				steps = append(steps, failure)
+			}
+			got := gmailListRun(t, append(steps, gmailStep{path: "threads/b", body: gmailDetail}))
+			checkGmailIncomplete(t, got, ExitTransient, []string{"b"}, []string{"a"})
+		})
+	}
+	t.Run("wait exceeds budget", func(t *testing.T) {
+		failure := gmailFailure("threads/a", 503, "backendError")
+		failure.after = "181"
+		got := gmailListRun(t, []gmailStep{{path: "threads", body: gmailIDs}, failure})
+		checkGmailIncomplete(t, got, ExitTransient, nil, []string{"a", "b"})
+	})
+}
+
+func TestGmailListServerOutage(t *testing.T) {
+	var ids, threads []string
+	for i := range 40 {
+		id := fmt.Sprintf("t%d", i)
+		ids = append(ids, id)
+		threads = append(threads, fmt.Sprintf(`{"id":%q}`, id))
+	}
+	steps := []gmailStep{{path: "threads", body: `{"threads":[` + strings.Join(threads, ",") + `]}`}}
+	// The first lookup uses the full wait budget in eight retries.
+	for range 9 {
+		steps = append(steps, gmailFailure("threads/t0", 503, "backendError"))
+	}
+	t.Run("outage continues", func(t *testing.T) {
+		// gmailSequence checks the exact 11 requests, including the ID page.
+		got := gmailListRun(t, append(steps, gmailFailure("threads/t1", 502, "badGateway")), "--all")
+		checkGmailIncomplete(t, got, ExitTransient, nil, ids)
+	})
+	t.Run("one bad thread", func(t *testing.T) {
+		reads := steps
+		for _, id := range ids[1:] {
+			reads = append(reads, gmailStep{path: "threads/" + id, body: gmailDetail})
+		}
+		got := gmailListRun(t, reads, "--all")
+		checkGmailIncomplete(t, got, ExitTransient, ids[1:], ids[:1])
+	})
+}
+
+func TestGmailListReadFailure(t *testing.T) {
+	for _, tc := range []struct {
+		code   int
+		reason string
+		exit   int
+	}{
+		{403, "insufficientPermissions", ExitAuth}, {403, "dailyLimitExceeded", ExitAuth},
+		{403, "forbidden", ExitAuth}, {401, "authError", ExitAuth},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			got := gmailListRun(t, []gmailStep{
+				{path: "threads", body: `{"threads":[{"id":"a"}],"nextPageToken":"next"}`},
+				{path: "threads", page: "next", body: `{"threads":[{"id":"b"},{"id":"c"}]}`},
+				{path: "threads/a", body: gmailDetail}, gmailFailure("threads/b", tc.code, tc.reason),
+			}, "--all")
+			if len(got.waits) != 0 {
+				t.Errorf("unexpected waits %v", got.waits)
+			}
+			checkGmailIncomplete(t, got, tc.exit, []string{"a"}, []string{"b", "c"})
+		})
+	}
+}
+
+func TestGmailListAccessDenied(t *testing.T) {
+	got := gmailListRun(t, []gmailStep{{path: "threads", body: gmailIDs}, gmailFailure("threads/a", 403, "insufficientPermissions")})
+	if resolveExitError(got.err, io.Discard) != ExitAuth || len(got.waits) != 0 || got.out != "" || !strings.Contains(got.stderr, "request refused") {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestGmailListGone(t *testing.T) {
+	got := gmailListRun(t, []gmailStep{{path: "threads", body: gmailIDs}, gmailFailure("threads/a", 404, "notFound"), {path: "threads/b", body: gmailDetail}})
+	var data struct {
+		Count   int
+		Threads []struct {
+			ID string `json:"thread_id"`
+		}
+		Gone []string `json:"not_found_thread_ids"`
+	}
+	if got.err != nil || len(got.waits) != 0 || json.Unmarshal([]byte(got.out), &data) != nil || data.Count != 1 || len(data.Threads) != 1 || data.Threads[0].ID != "b" || !reflect.DeepEqual(data.Gone, []string{"a"}) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestGmailListRawRetry(t *testing.T) {
+	step := gmailFailure("messages", 429, "rateLimitExceeded")
+	step.page = "p2"
+	got := gmailListRun(t, []gmailStep{
+		{path: "messages", body: `{"messages":[{"id":"one"}],"nextPageToken":"p2"}`}, step,
+		{path: "messages", page: "p2", body: `{"messages":[{"id":"two"}],"resultSizeEstimate":2}`},
+	}, "--raw", "--all")
+	var actual, want any
+	if err := json.Unmarshal([]byte(`{"messages":[{"id":"one"},{"id":"two"}],"resultSizeEstimate":2}`), &want); err != nil {
+		t.Fatal(err)
+	}
+	if got.err != nil || got.stderr != "" || len(got.waits) != 1 || json.Unmarshal([]byte(got.out), &actual) != nil || !reflect.DeepEqual(actual, want) {
+		t.Errorf("got %+v", got)
+	}
+}
+
+func TestGmailArchiveThreadResult(t *testing.T) {
+	const thread = `{"messages":[{"id":"one"},{"id":"two"}]}`
+	for _, tc := range []struct {
+		name           string
+		first, second  int
+		status         string
+		archived, exit int
+	}{
+		{"success", 0, 0, "archived", 2, ExitOK}, {"some", 429, 0, "partial", 1, ExitTransient},
+		{"all", 403, 500, "failed", 0, ExitAuth}, {"last", 0, 400, "partial", 1, ExitError},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			steps := []gmailStep{{path: "threads/t", body: thread}}
+			for i, code := range []int{tc.first, tc.second} {
+				path := "messages/" + []string{"one", "two"}[i] + "/modify"
+				if code == 0 {
+					steps = append(steps, gmailStep{path: path, body: "{}"})
+				} else {
+					steps = append(steps, gmailFailure(path, code, "failure"))
+				}
+			}
+			svc := gmailSequence(t, steps)
+			var out, stderr bytes.Buffer
+			err := runGmailArchiveThreadWithService(t.Context(), svc, "t", printer.NewJSONPrinter(&out, &stderr))
+			var result struct {
+				Status                  string
+				Archived, Failed, Total int
+				Thread                  string `json:"thread_id"`
+			}
+			if resolveExitError(err, io.Discard) != tc.exit || json.Unmarshal(out.Bytes(), &result) != nil || result.Status != tc.status || result.Archived != tc.archived || result.Failed != 2-tc.archived || result.Total != 2 || result.Thread != "t" {
+				t.Errorf("output %s, error %v", out.String(), err)
+			}
+			if tc.exit != ExitOK && (!json.Valid(stderr.Bytes()) || !strings.Contains(stderr.String(), "request refused")) || tc.exit == ExitOK && stderr.Len() != 0 {
+				t.Errorf("stderr %s", stderr.String())
+			}
+		})
+	}
+}
+
+func TestGmailListCanceledWait(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if err := waitForGmailRead(ctx, time.Minute); !errors.Is(err, context.Canceled) {
+		t.Error(err)
+	}
+}
+
+func TestGmailListReadExhaustion(t *testing.T) {
+	for _, tc := range []struct {
+		code   int
+		reason string
+		exit   int
+	}{
+		{429, "rateLimitExceeded", ExitTransient}, {403, "userRateLimitExceeded", ExitAuth},
+	} {
+		t.Run(tc.reason, func(t *testing.T) {
+			steps := []gmailStep{{path: "threads", body: gmailIDs}, {path: "threads/a", body: gmailDetail}}
+			for range 9 {
+				steps = append(steps, gmailFailure("threads/b", tc.code, tc.reason))
+			}
+			got := gmailListRun(t, steps, "--max", "2")
+			var total time.Duration
+			for i, d := range got.waits {
+				base := time.Second << i
+				if i < 6 && (d < base || d >= base+time.Second) {
+					t.Errorf("wait %d = %v", i, d)
+				}
+				total += d
+			}
+			if len(got.waits) != 8 || total != 3*time.Minute {
+				t.Errorf("unexpected waits: %v", got.waits)
+			}
+			checkGmailIncomplete(t, got, tc.exit, []string{"a"}, []string{"b"})
+		})
+	}
+}
+
+func TestGmailListReadSharedLimits(t *testing.T) {
+	t.Run("retry count", func(t *testing.T) {
+		steps := []gmailStep{gmailFailure("threads", 429, "limit")}
+		var ids []string
+		for i := range 12 {
+			ids = append(ids, fmt.Sprintf(`{"id":"t%d"}`, i))
+		}
+		steps = append(steps, gmailStep{path: "threads", body: `{"threads":[` + strings.Join(ids, ",") + `]}`})
+		for i := range 12 {
+			path := fmt.Sprintf("threads/t%d", i)
+			steps = append(steps, gmailFailure(path, 403, "rateLimitExceeded"))
+			if i < 11 {
+				steps = append(steps, gmailStep{path: path, body: gmailDetail})
+			}
+		}
+		got := gmailListRun(t, steps, "--all")
+		if len(got.waits) != 12 || !strings.Contains(got.out, "incomplete_thread_ids") || resolveExitError(got.err, io.Discard) != ExitAuth || !strings.Contains(got.stderr, "t11") {
+			t.Fatalf("got %+v", got)
+		}
+		for _, d := range got.waits {
+			if d < time.Second || d >= 2*time.Second {
+				t.Errorf("backoff did not reset: %v", d)
+			}
+		}
+	})
+	t.Run("server minimum exceeds remaining wait", func(t *testing.T) {
+		first, second := gmailFailure("threads", 429, "limit"), gmailFailure("threads/a", 429, "limit")
+		first.after = "120"
+		second.after = "61"
+		got := gmailListRun(t, []gmailStep{first, {path: "threads", body: gmailIDs}, second}, "--format", "text")
+		if !reflect.DeepEqual(got.waits, []time.Duration{2 * time.Minute}) || !strings.Contains(got.out, "incomplete_thread_ids") || resolveExitError(got.err, io.Discard) != ExitTransient || strings.Count(got.stderr, "Waiting") != 1 {
+			t.Errorf("got %+v", got)
+		}
+	})
+	t.Run("quiet raw failure", func(t *testing.T) {
+		got := gmailListRun(t, []gmailStep{gmailFailure("messages", 429, "limit"), gmailFailure("messages", 403, "dailyLimitExceeded")}, "--quiet", "--raw", "--format", "text")
+		if len(got.waits) != 1 || got.out != "" || got.stderr != "" || resolveExitError(got.err, io.Discard) != ExitAuth {
+			t.Errorf("got %+v", got)
+		}
+	})
+}
+
+func TestGmailListPageFailure(t *testing.T) {
+	for _, tc := range []struct {
+		path, body string
+		flags      []string
+	}{
+		{"threads", `{"threads":[{"id":"a"}],"nextPageToken":"p2"}`, []string{"--all"}},
+		{"messages", `{"messages":[{"id":"one"}],"nextPageToken":"p2"}`, []string{"--all", "--raw"}},
+	} {
+		t.Run(tc.path, func(t *testing.T) {
+			limit := gmailFailure(tc.path, 429, "rateLimitExceeded")
+			limit.page = "p2"
+			missing := gmailFailure(tc.path, 404, "notFound")
+			missing.page = "p2"
+			got := gmailListRun(t, []gmailStep{{path: tc.path, body: tc.body}, limit, missing}, tc.flags...)
+			if len(got.waits) != 1 || resolveExitError(got.err, io.Discard) != ExitError || got.out != "" || !json.Valid([]byte(got.stderr)) || !strings.Contains(got.stderr, "failed to list") {
+				t.Errorf("got %+v", got)
+			}
+		})
+	}
+}
+
+func TestGmailListNoReadableThreads(t *testing.T) {
+	failure := gmailFailure("threads/a", 429, "rateLimitExceeded")
+	failure.after = "181"
+	got := gmailListRun(t, []gmailStep{{path: "threads", body: gmailIDs}, failure})
+	if len(got.waits) != 0 {
+		t.Errorf("unexpected waits %v", got.waits)
+	}
+	checkGmailIncomplete(t, got, ExitTransient, nil, []string{"a", "b"})
+}
+
+func TestGmailListMixedDenial(t *testing.T) {
+	step := gmailStep{path: "threads", status: 403, body: `{"error":{"code":403,"message":"denied","errors":[{"reason":"rateLimitExceeded"},{"reason":"dailyLimitExceeded"}]}}`}
+	got := gmailListRun(t, []gmailStep{step})
+	if len(got.waits) != 0 || got.out != "" || resolveExitError(got.err, io.Discard) != ExitAuth {
+		t.Errorf("got %+v", got)
 	}
 }

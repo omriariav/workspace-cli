@@ -96,7 +96,11 @@ Lists recent threads across your mailbox, including sent and archived mail.
 By default, Gmail excludes Spam and Trash. Use `gws gmail list --query "in:inbox"`
 to list only threads with a message in the inbox.
 
-The default output shows one result per thread.
+The default output shows one result per thread. If a thread disappears between listing and reading it (HTTP 404), its ID appears in `not_found_thread_ids`. A 404 on an individual lookup does not cause failure. `count` includes only returned threads.
+
+Check the exit code before using results, including with `--all`. For other unresolved thread lookups, `status` is `incomplete`, `threads` and `count` cover the successful reads, and `incomplete_thread_ids` and `incomplete_count` cover failed or unattempted lookups. The command exits nonzero and reports the first failure on stderr. Access errors stop further reads immediately. An initial access denial or a failed listing page returns an error without a list.
+
+All pages and lookups share up to 12 retries and three minutes of waiting. This covers HTTP 429, Gmail's `rateLimitExceeded` and `userRateLimitExceeded` 403 responses, and HTTP 5xx. Permission errors and daily quota 403s fail immediately. The first unresolved HTTP error determines the exit code (3 for 401/403, 4 for 429/5xx). `--raw` keeps the Gmail message response shape.
 
 - `thread_id` — Thread ID (use with `gws gmail thread`)
 - `message_id` — ID of the latest message. If an earlier message matched `--query`,
@@ -203,7 +207,7 @@ Archives a Gmail message by removing the INBOX label. The message remains access
 gws gmail archive-thread <thread-id>
 ```
 
-Archives all messages in a Gmail thread by removing the INBOX label and marking all messages as read. Use the `thread_id` from `gws gmail list` output. More efficient than archiving individual messages for multi-message threads.
+Archives all messages in a Gmail thread by removing the INBOX label and marking all messages as read. Use the `thread_id` from `gws gmail list` output. The command attempts each message update once. Check the exit code and the `archived`, `failed` and `total` counts, even on failure. If any update fails, the command exits nonzero and reports the first error on stderr. The status is `partial` for a mix of successes and failures, or `failed` if every update failed. Successful updates remain in effect.
 
 ### trash — Trash a message
 
