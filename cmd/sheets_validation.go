@@ -214,6 +214,13 @@ func validationListValues(cmd *cobra.Command) ([]string, error) {
 	return values, nil
 }
 
+var validationDecimal = regexp.MustCompile(`^[+-]?(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?$`)
+
+// A leading + can also introduce a formula. Keep single numeric tokens
+// (including Go literals like +0x1p+4) on the decimal validation path,
+// while leaving expressions such as +A1 and +1+2 to Sheets.
+var validationPlusNumber = regexp.MustCompile(`(?i)^\+\s*(?:nan|inf(?:inity)?|[0-9.](?:[ep][+-]|[\w.,%\s])*)$`)
+
 func validationRule(cmd *cobra.Command) (*sheets.DataValidationRule, *validationRange, error) {
 	f := cmd.Flags()
 	name, _ := f.GetString("rule")
@@ -278,10 +285,10 @@ func validationRule(cmd *cobra.Command) (*sheets.DataValidationRule, *validation
 				return nil, nil, fmt.Errorf("provide an expression after = or + in --value")
 			}
 		}
-		if numeric && !formula {
-			n, err := strconv.ParseFloat(s, 64)
-			if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
-				return nil, nil, fmt.Errorf("--rule %s requires a number or formula in --value", name)
+		if numeric && (!formula || validationPlusNumber.MatchString(s)) {
+			// ParseFloat catches overflow but also accepts non-decimal syntax.
+			if _, err := strconv.ParseFloat(value, 64); err != nil || !validationDecimal.MatchString(value) {
+				return nil, nil, fmt.Errorf("--rule %s requires a decimal number (such as -5, .5 or 1e3) or a formula in --value", name)
 			}
 		}
 		condition.Type = kind

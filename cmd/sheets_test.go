@@ -2556,7 +2556,7 @@ func runValidationWithWait(t *testing.T, ctx context.Context, wait validationWai
 					w.Header().Set("Retry-After", step.retryAfter)
 				}
 				w.WriteHeader(step.status)
-				_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"read failed"}}`, step.status)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":%q}}`, step.status, http.StatusText(step.status))
 				return
 			}
 			if step.response == "" {
@@ -2622,12 +2622,34 @@ func TestSheetsValidationConditions(t *testing.T) {
 		{"contains", "TEXT_CONTAINS", "go"}, {"not-contains", "TEXT_NOT_CONTAINS", "stop"}, {"formula", "CUSTOM_FORMULA", "=ISEMAIL(E2)"},
 		{"contains", "TEXT_CONTAINS", "=="}, {"not-contains", "TEXT_NOT_CONTAINS", "++"},
 		{"formula", "CUSTOM_FORMULA", "=+A1"}, {">", "NUMBER_GREATER", "+A1"},
+		{">", "NUMBER_GREATER", "5"}, {"<", "NUMBER_LESS", "-5"}, {"=", "NUMBER_EQ", "+5"},
+		{"!=", "NUMBER_NOT_EQ", ".5"}, {">", "NUMBER_GREATER", "1e3"}, {"<", "NUMBER_LESS", "+.5E-2"},
+		{"=", "NUMBER_EQ", "-1.25e+3"}, {"<", "NUMBER_LESS", "+1+2"}, {"!=", "NUMBER_NOT_EQ", "+SUM(A1:A3)"},
+		{"contains", "TEXT_CONTAINS", "1_000"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			write := fmt.Sprintf(`{"requests":[{"setDataValidation":{"range":{"sheetId":0,"startRowIndex":1,"endRowIndex":2,"startColumnIndex":4,"endColumnIndex":5},"filteredRowsIncluded":true,"rule":{"condition":{"type":%q,"values":[{"userEnteredValue":%q}]},"strict":true,"showCustomUi":false}}}]}`, tc.kind, tc.value)
 			out, err := runValidation(t, []validationExchange{{response: validationBook}, {write: write, response: "{}"}}, "add-validation", "book", "E2", "--rule", tc.name, "--value", tc.value, "--strict")
 			if err != nil || !strings.Contains(out, tc.kind) {
 				t.Fatalf("output %s, error %v", out, err)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationInvalidNumber(t *testing.T) {
+	for _, tc := range []struct{ rule, value string }{
+		{">", "1_000"}, {"<", "0x1p4"}, {"=", "-0X1.8P+3"}, {"!=", "+0x1p4"},
+		{">", "+1_000"}, {"<", "1e1_0"}, {"=", "1,000"}, {"!=", "5%"},
+		{">", "1e"}, {"<", ". "}, {"=", "Inf"}, {"!=", "+Infinity"},
+		{">", "+NaN"}, {"<", "-Inf"}, {"=", "1e9999"}, {"!=", "+1e9999"},
+		{">", "+0x1p+4"}, {"<", "+1,000"}, {"=", "+1e"}, {"!=", "+5%"},
+		{">", "+Inf "}, {"<", " 5"}, {"=", "5 "}, {"!=", "+1_2.3_4e5_6"},
+	} {
+		t.Run(tc.rule+"/"+tc.value, func(t *testing.T) {
+			out, err := runValidation(t, nil, "add-validation", "book", "A1", "--rule", tc.rule, "--value", tc.value)
+			if resolveExitError(err, io.Discard) != ExitUsage || out != "" || !strings.Contains(err.Error(), "--value") {
+				t.Errorf("expected a --value usage error, got output %q and error %v", out, err)
 			}
 		})
 	}
@@ -2916,9 +2938,41 @@ func TestSheetsValidationQuotaCancellation(t *testing.T) {
 	})
 }
 
-func TestSheetsValidationQuotaNoRetry(t *testing.T) {
+func TestSheetsValidationWriteFailures(t *testing.T) {
 	const change = `{"requests":[{"setDataValidation":{"range":{"sheetId":0,"startRowIndex":0,"endRowIndex":1,"startColumnIndex":0,"endColumnIndex":1},"filteredRowsIncluded":true`
 	const rule = `,"rule":{"condition":{"type":"NUMBER_GREATER","values":[{"userEnteredValue":"0"}]},"strict":false,"showCustomUi":false}`
+	for _, op := range []struct {
+		args  []string
+		write string
+	}{
+		{[]string{"delete-validation", "book", "A1"}, change + `}}]}`},
+		{[]string{"add-validation", "book", "A1", "--rule", ">", "--value", "0"}, change + rule + `}}]}`},
+	} {
+		for _, tc := range []struct{ status, exit int }{
+			{http.StatusBadRequest, ExitError},
+			{http.StatusForbidden, ExitAuth},
+			{http.StatusTooManyRequests, ExitTransient},
+		} {
+			t.Run(fmt.Sprintf("%s/%d", op.args[0], tc.status), func(t *testing.T) {
+				exchanges := []validationExchange{{response: validationBook}, {write: op.write, status: tc.status}}
+				var out string
+				var err error
+				stderr := captureStderrStr(t, func() { out, err = runValidation(t, exchanges, op.args...) })
+				if code := resolveExitError(err, io.Discard); code != tc.exit || out != "" {
+					t.Errorf("exit %d, stdout %q, error %v", code, out, err)
+				}
+				var result struct {
+					Error string `json:"error"`
+				}
+				if json.Unmarshal([]byte(stderr), &result) != nil || !strings.Contains(result.Error, "failed to set data validation") || !strings.Contains(result.Error, http.StatusText(tc.status)) {
+					t.Errorf("expected API error on stderr, got %q", stderr)
+				}
+			})
+		}
+	}
+}
+
+func TestSheetsValidationQuotaNoRetry(t *testing.T) {
 	for _, tc := range []struct {
 		name      string
 		args      []string
@@ -2926,8 +2980,6 @@ func TestSheetsValidationQuotaNoRetry(t *testing.T) {
 	}{
 		{"server error", []string{"list-validations", "book"}, []validationExchange{{response: validationBook}, {area: "'Plan'!A1:J10000", status: 503}}},
 		{"write metadata", []string{"delete-validation", "book", "A1"}, []validationExchange{{status: 429}}},
-		{"delete", []string{"delete-validation", "book", "A1"}, []validationExchange{{response: validationBook}, {write: change + `}}]}`, status: 429}}},
-		{"add", []string{"add-validation", "book", "A1", "--rule", ">", "--value", "0"}, []validationExchange{{response: validationBook}, {write: change + rule + `}}]}`, status: 429}}},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			out, err := runValidation(t, tc.exchanges, tc.args...)

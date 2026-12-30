@@ -966,7 +966,7 @@ Usage: gws sheets add-validation <spreadsheet-id> <range> --rule <type> [flags]
 | `--values` | string | | Comma-separated literal choices for `one-of-list`. Spaces around entries are trimmed. |
 | `--values-json` | string | | JSON array of strings for `one-of-list`. Preserves commas and spaces. |
 | `--source` | string | | Required for `one-of-range`. A fixed, bounded A1 range on the target sheet or another named sheet. |
-| `--value` | string | | Required for comparisons, text matches and formulas. Numeric comparisons take a number or formula. Start a formula with `=` or `+`. |
+| `--value` | string | | Required for comparisons, text matches and formulas. Numeric comparisons take a decimal number (`-5`, `+5`, `.5`), scientific notation (`1e3`) or a formula. Start a formula with `=` or `+`. |
 | `--strict` | bool | `false` | Reject invalid input. The default is to warn. |
 | `--no-dropdown` | bool | `false` | Hide the menu for `one-of-list` or `one-of-range`. |
 | `--help-text` | string | | Message shown when entering data. |
