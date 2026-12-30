@@ -124,6 +124,9 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 	}
 	r := readGrantedRecordFor(current)
 	if r == nil {
+		// Login stops before saving the token if the record write fails.
+		// If the record is lost later, keep using the same refresh
+		// token but refuse any change we cannot verify.
 		return was == now
 	}
 	start := l.record
@@ -132,6 +135,9 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 		return false
 	}
 	if was == now {
+		// v1.44.0 writes no ID. With a matching grant we keep using
+		// the same token, even though a new login could have reused it.
+		// A different token still needs rotation evidence below.
 		return r.LoginID == "" || r.LoginID == start.LoginID
 	}
 	if !r.boundTo(now) || r.PreviousToken == "" {

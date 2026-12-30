@@ -182,6 +182,75 @@ func TestLoginIDReplacement(t *testing.T) {
 	}
 }
 
+// Losing the record after startup must not interrupt use of the same
+// refresh token or let a later replacement pass without rotation evidence.
+func TestLoginIDRecordLostAfterStart(t *testing.T) {
+	for _, kind := range []string{"missing", "malformed", "no ID"} {
+		t.Run(kind, func(t *testing.T) {
+			a := startRotationTest(t)
+			login := TrackLogin(a)
+			ts := rotationSource(t, a)
+			if login.record == nil || login.record.LoginID == "" {
+				t.Fatal("expected a tracked login before losing the record")
+			}
+			stillStored := func() bool {
+				t.Helper()
+				unlock, err := LockLoginState()
+				if err != nil {
+					t.Fatal(err)
+				}
+				defer unlock()
+				return login.StillStored()
+			}
+			switch kind {
+			case "missing":
+				if err := os.Remove(config.GetGrantedAccessPath()); err != nil {
+					t.Fatal(err)
+				}
+			case "malformed":
+				if err := os.WriteFile(config.GetGrantedAccessPath(), []byte("{"), 0600); err != nil {
+					t.Fatal(err)
+				}
+			case "no ID":
+				m := loginFields(t)
+				delete(m, "login_id")
+				writeLoginFields(t, m)
+			}
+
+			renewed := rotationToken("A")
+			renewed.AccessToken = "renewed"
+			if err := SaveToken(renewed); err != nil {
+				t.Fatal(err)
+			}
+			if !stillStored() {
+				t.Fatal("lost the unchanged refresh token")
+			}
+			got, err := ts.Token()
+			if err != nil || got.AccessToken != renewed.AccessToken {
+				t.Fatalf("could not reuse the renewed access token: %v", err)
+			}
+			got.Expiry = a.Expiry
+
+			replacement := rotationToken("X")
+			if kind == "no ID" {
+				// A legacy login binds its own token but has no predecessor.
+				m := loginFields(t)
+				m["token"] = tokenFingerprint(replacement)
+				writeLoginFields(t, m)
+			}
+			if err := SaveToken(replacement); err != nil {
+				t.Fatal(err)
+			}
+			if stillStored() {
+				t.Fatal("accepted a replacement during consent")
+			}
+			if got, err := ts.Token(); got != nil || !errors.Is(err, ErrLoginChanged) {
+				t.Fatalf("expected rejection of the replacement: %v", err)
+			}
+		})
+	}
+}
+
 func TestLoginIDFailClosed(t *testing.T) {
 	for _, change := range []string{"missing", "broken", "foreign fingerprint", "reversed", "missing predecessor", "account", "scopes", "services", "ID lost", "bad ID", "old writer"} {
 		t.Run(change, func(t *testing.T) {
