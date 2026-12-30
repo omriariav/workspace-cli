@@ -37,7 +37,8 @@ vet: ## Run go vet
 lint: ## Run golangci-lint
 	golangci-lint run ./...
 
-ci: build lint test ## Run the GitHub CI build, lint, and test checks
+ci: build lint ## Run the GitHub CI build, lint, and test checks
+	go test -count=2 ./...
 
 fmt: ## Format code
 	gofmt -s -w .

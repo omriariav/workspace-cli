@@ -528,6 +528,8 @@ reactivations request `meetings.space.readonly` for the write.
 | `gws slides update-table-cell <id>` | Style cell (`--table-id`, `--row`, `--col`, `--background-color`) |
 | `gws slides update-table-border <id>` | Style border (`--table-id`, `--row`, `--col`, `--border`, `--color`) |
 | `gws slides update-paragraph-style <id>` | Paragraph style (`--object-id`, `--alignment`, `--line-spacing`) |
+| `gws slides add-bullets <id>` | Add native bullets or numbering to a shape (`--object-id`) or cell (`--table-id --row --col`). Supports `--preset`, `--from` and `--to`. |
+| `gws slides remove-bullets <id>` | Remove list markers and keep indentation in a shape (`--object-id`) or cell (`--table-id --row --col`). Supports `--from` and `--to`. |
 | `gws slides update-shape <id>` | Shape properties (`--object-id`, `--background-color`, `--outline-color`) |
 | `gws slides reorder-slides <id>` | Reorder slides (`--slide-ids`, `--to`) |
 | `gws slides update-slide-background <id>` | Set slide background (`--slide-id/--slide-number`, `--color` or `--image-url`) |

@@ -10,7 +10,9 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"google.golang.org/api/option"
@@ -1643,6 +1645,8 @@ func TestSlidesCommands_Structure_Extended(t *testing.T) {
 		"update-table-cell",
 		"update-table-border",
 		"update-paragraph-style",
+		"add-bullets",
+		"remove-bullets",
 		"update-shape",
 		"reorder-slides",
 	}
@@ -1788,6 +1792,127 @@ func TestSlidesUpdateTableBorderCommand_Flags(t *testing.T) {
 	for _, flag := range expectedFlags {
 		if cmd.Flags().Lookup(flag) == nil {
 			t.Errorf("expected flag '--%s' not found", flag)
+		}
+	}
+}
+
+func TestSlidesBullets(t *testing.T) {
+	isolateConfig(t)
+	for _, tc := range []struct {
+		name, command, flags string
+		request, output      string
+	}{
+		{"add all", "add-bullets", "--object-id obj",
+			`{"createParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"},"bulletPreset":"BULLET_DISC_CIRCLE_SQUARE"}}`,
+			`{"status":"updated","presentation_id":"pres","object_id":"obj","bullet_preset":"BULLET_DISC_CIRCLE_SQUARE"}`},
+		{"number range", "add-bullets", "--object-id obj --from 2 --to 8 --preset NUMBERED_DIGIT_ALPHA_ROMAN",
+			`{"createParagraphBullets":{"objectId":"obj","textRange":{"type":"FIXED_RANGE","startIndex":2,"endIndex":8},"bulletPreset":"NUMBERED_DIGIT_ALPHA_ROMAN"}}`,
+			`{"status":"updated","presentation_id":"pres","object_id":"obj","bullet_preset":"NUMBERED_DIGIT_ALPHA_ROMAN"}`},
+		{"first cell to end", "add-bullets", "--table-id tbl --row 0 --col 0 --from 3 --preset BULLET_CHECKBOX",
+			`{"createParagraphBullets":{"objectId":"tbl","cellLocation":{"rowIndex":0,"columnIndex":0},"textRange":{"type":"FROM_START_INDEX","startIndex":3},"bulletPreset":"BULLET_CHECKBOX"}}`,
+			`{"status":"updated","presentation_id":"pres","table_id":"tbl","row":0,"col":0,"bullet_preset":"BULLET_CHECKBOX"}`},
+		{"remove all", "remove-bullets", "--object-id obj",
+			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"}}}`,
+			`{"status":"updated","presentation_id":"pres","object_id":"obj"}`},
+		{"remove cell prefix", "remove-bullets", "--table-id tbl --row 2 --col 1 --to 7",
+			`{"deleteParagraphBullets":{"objectId":"tbl","cellLocation":{"rowIndex":2,"columnIndex":1},"textRange":{"type":"FIXED_RANGE","startIndex":0,"endIndex":7}}}`,
+			`{"status":"updated","presentation_id":"pres","table_id":"tbl","row":2,"col":1}`},
+		{"remove to end", "remove-bullets", "--object-id obj --from 6",
+			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"FROM_START_INDEX","startIndex":6}}}`,
+			`{"status":"updated","presentation_id":"pres","object_id":"obj"}`},
+		{"API error", "remove-bullets", "--object-id obj",
+			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"}}}`, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := mockSlidesServer(t, map[string]func(http.ResponseWriter, *http.Request){
+				"/v1/presentations/pres:batchUpdate": func(w http.ResponseWriter, r *http.Request) {
+					calls.Add(1)
+					if r.Method != http.MethodPost {
+						t.Errorf("unexpected method %s", r.Method)
+					}
+					body, _ := io.ReadAll(r.Body)
+					checkSlidesBulletJSON(t, string(body), `{"requests":[`+tc.request+`]}`)
+					if tc.output == "" {
+						w.WriteHeader(http.StatusForbidden)
+						_, _ = io.WriteString(w, `{"error":{"code":403,"message":"access denied"}}`)
+						return
+					}
+					_, _ = io.WriteString(w, `{"presentationId":"pres","replies":[{}]}`)
+				},
+			})
+			defer server.Close()
+			cmd := newSlidesBulletsCmd(tc.command, func(ctx context.Context) (*slides.Service, error) {
+				return slides.NewService(ctx, option.WithoutAuthentication(), option.WithEndpoint(server.URL))
+			})
+			cmd.SilenceErrors, cmd.SilenceUsage = true, true
+			cmd.SetArgs(append([]string{"pres"}, strings.Fields(tc.flags)...))
+			var out string
+			var err error
+			stderr := captureStderrStr(t, func() {
+				out, err = captureStdout(t, cmd.Execute)
+			})
+			if calls.Load() != 1 {
+				t.Errorf("got %d calls, want 1", calls.Load())
+			}
+			if tc.output == "" {
+				if resolveExitError(err, io.Discard) != ExitAuth || out != "" || !strings.Contains(stderr, "access denied") {
+					t.Errorf("error %v, stdout %q, stderr %q", err, out, stderr)
+				}
+				return
+			}
+			if err != nil || stderr != "" {
+				t.Fatalf("error %v, stderr %q", err, stderr)
+			}
+			checkSlidesBulletJSON(t, out, tc.output)
+		})
+	}
+}
+
+func checkSlidesBulletJSON(t *testing.T, got, want string) {
+	t.Helper()
+	var actual, expected any
+	if json.Unmarshal([]byte(got), &actual) != nil || json.Unmarshal([]byte(want), &expected) != nil || !reflect.DeepEqual(actual, expected) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+func TestSlidesBulletsUsage(t *testing.T) {
+	for _, command := range []string{"add-bullets", "remove-bullets"} {
+		for _, args := range [][]string{
+			{"--object-id", "obj"}, {"", "--object-id", "obj"}, {"pres"}, {"pres", "--object-id="},
+			{"pres", "--object-id", "obj", "--preset", "UNKNOWN"},
+			{"pres", "--object-id", "obj", "--preset="},
+			{"pres", "--object-id", "obj", "--from", "-1"},
+			{"pres", "--object-id", "obj", "--to", "-1"},
+			{"pres", "--object-id", "obj", "--to", "0"},
+			{"pres", "--object-id", "obj", "--from", "3", "--to", "2"},
+			{"pres", "--object-id", "obj", "--from", "3", "--to", "3"},
+			{"pres", "--object-id", "obj", "--row", "0"},
+			{"pres", "--object-id", "obj", "--col", "0"},
+			{"pres", "--object-id", "obj", "--row", "0", "--col", "0"},
+			{"pres", "--object-id", "obj", "--table-id", "tbl", "--row", "0", "--col", "0"},
+			{"pres", "--object-id=", "--table-id", "tbl", "--row", "0", "--col", "0"},
+			{"pres", "--table-id", " ", "--row", "0", "--col", "0"},
+			{"pres", "--table-id", "tbl"},
+			{"pres", "--table-id", "tbl", "--row", "0"},
+			{"pres", "--table-id", "tbl", "--col", "0"},
+			{"pres", "--table-id", "tbl", "--row", "-1", "--col", "0"},
+			{"pres", "--table-id", "tbl", "--row", "0", "--col", "-1"},
+		} {
+			t.Run(command+"/"+strings.Join(args, " "), func(t *testing.T) {
+				cmd := newSlidesBulletsCmd(command, func(context.Context) (*slides.Service, error) {
+					t.Error("invalid input reached Slides client creation")
+					return nil, io.ErrUnexpectedEOF
+				})
+				cmd.SilenceErrors, cmd.SilenceUsage = true, true
+				cmd.SetArgs(args)
+				var exit int
+				stderr := captureStderrStr(t, func() { exit = resolveExitError(cmd.Execute(), os.Stderr) })
+				if exit != ExitUsage || stderr == "" {
+					t.Errorf("exit %d, stderr %q", exit, stderr)
+				}
+			})
 		}
 	}
 }
