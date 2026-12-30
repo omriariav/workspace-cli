@@ -450,7 +450,7 @@ func validationArgs(n int) cobra.PositionalArgs {
 			return err
 		}
 		if strings.TrimSpace(args[0]) == "" {
-			return fmt.Errorf("provide a spreadsheet ID")
+			return usageErrorf("provide a spreadsheet ID")
 		}
 		return nil
 	}

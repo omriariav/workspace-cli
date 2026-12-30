@@ -280,7 +280,11 @@ func (r *validationRectangle) summary(title string) map[string]any {
 	condition := r.rule.Condition
 	values := make([]string, 0, len(condition.Values))
 	for _, v := range condition.Values {
-		values = append(values, v.UserEnteredValue)
+		value := v.UserEnteredValue
+		if value == "" {
+			value = v.RelativeDate
+		}
+		values = append(values, value)
 	}
 	return map[string]any{
 		"sheet": title, "range": validationA1(&r.grid, false),

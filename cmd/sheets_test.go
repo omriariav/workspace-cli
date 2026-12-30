@@ -2642,10 +2642,25 @@ func TestSheetsValidationInvalidInput(t *testing.T) {
 			}
 		})
 	}
-	for _, args := range [][]string{{"delete-validation", "book", "A1", "--strict"}, {"list-validations", "book", "--sheet="}, {"list-validations", ""}} {
+	for _, args := range [][]string{{"delete-validation", "book", "A1", "--strict"}, {"list-validations", "book", "--sheet="}} {
 		if _, err := runValidation(t, nil, args...); err == nil {
 			t.Errorf("accepted %v", args)
 		}
+	}
+}
+
+func TestSheetsValidationEmptyID(t *testing.T) {
+	for _, args := range [][]string{
+		{"add-validation", "", "A1", "--rule", ">", "--value", "0"},
+		{"list-validations", ""},
+		{"delete-validation", "  ", "A1"},
+	} {
+		t.Run(args[0], func(t *testing.T) {
+			out, err := runValidation(t, nil, args...)
+			if code := resolveExitError(err, io.Discard); code != ExitUsage || out != "" || !strings.Contains(err.Error(), "spreadsheet ID") {
+				t.Errorf("got exit %d, stdout %q, error %v, want a spreadsheet ID usage error", code, out, err)
+			}
+		})
 	}
 }
 
@@ -2708,6 +2723,26 @@ func TestSheetsValidationList(t *testing.T) {
 			t.Errorf("failed read returned %q, err %v", out, err)
 		}
 	}
+}
+
+func TestSheetsValidationRelativeDate(t *testing.T) {
+	// Sheets documents relative dates as unsupported for validation.
+	// Preserve the field if a response nevertheless includes it.
+	const response = `{"sheets":[{"properties":` + validationLists + `,"data":[{"rowData":[{"values":[
+		{"dataValidation":{"condition":{"type":"DATE_AFTER","values":[{"relativeDate":"TODAY"}]}}},
+		{"dataValidation":{"condition":{"type":"DATE_AFTER","values":[{"relativeDate":"YESTERDAY"}]}}}
+	]}]}]}]}`
+	out, err := runValidation(t, []validationExchange{
+		{response: validationBook},
+		{area: "'O''Brien'!A1:AA50", response: response},
+	}, "list-validations", "book", "--sheet", "O'Brien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"O'Brien","count":2,"rules":[
+		{"sheet":"O'Brien","range":"A1","condition":{"type":"DATE_AFTER","values":["TODAY"]},"strict":false,"show_custom_ui":false,"help_text":""},
+		{"sheet":"O'Brien","range":"B1","condition":{"type":"DATE_AFTER","values":["YESTERDAY"]},"strict":false,"show_custom_ui":false,"help_text":""}
+	]}`)
 }
 
 func TestSheetsValidationDataSource(t *testing.T) {
