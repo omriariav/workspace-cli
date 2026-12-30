@@ -104,8 +104,9 @@ func (r *grantedAccessRecord) boundTo(fp string) bool {
 		(r.PreviousToken == "" || (r.PreviousToken != fp && validHex(r.PreviousToken, 8)))
 }
 
-// StillStored checks the stored login and follows verified rotations.
-// Hold the login lock for every check and any subsequent write.
+// StillStored checks the stored login. It can update the tracked login
+// and write a missing login ID to the access record. Hold the login lock
+// for every check and any subsequent write.
 func (l *Login) StillStored() bool {
 	if l.record == nil {
 		return StoredAuthorizationIs(l.token)
@@ -145,9 +146,10 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 	}
 	sharedID := r.LoginID != "" && r.LoginID == start.LoginID
 	if r.PreviousToken == was {
-		// A legacy rotation and a new login reusing the same token
-		// can look identical. Once continuity is lost, require a
-		// direct predecessor for every later rotation in this command.
+		// Accept even different valid IDs here. A new login reusing
+		// the token followed by one rotation looks like an older
+		// version rotating it and another command assigning an ID.
+		// directOnly requires a predecessor match for every later step.
 		if !sharedID {
 			l.directOnly = true
 		}

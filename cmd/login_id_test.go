@@ -1,6 +1,7 @@
 package cmd
 
 import (
+	"encoding/hex"
 	"encoding/json"
 	"os"
 	"strings"
@@ -11,9 +12,28 @@ import (
 	"golang.org/x/oauth2"
 )
 
+type loginRecord struct {
+	ID       string          `json:"login_id"`
+	Previous json.RawMessage `json:"previous_token"`
+}
+
+func readLoginRecord(t *testing.T) loginRecord {
+	t.Helper()
+	var m loginRecord
+	b, err := os.ReadFile(config.GetGrantedAccessPath())
+	if err != nil || json.Unmarshal(b, &m) != nil {
+		t.Fatal("could not read login record")
+	}
+	if id, err := hex.DecodeString(m.ID); err != nil || len(id) != 16 {
+		t.Fatal("invalid login ID")
+	}
+	return m
+}
+
 // Another command can rotate the original grant while the browser is open.
 func TestLoginIDAddDuringConsent(t *testing.T) {
-	for _, change := range []string{"rotation", "new login"} {
+	const reused = "different valid login IDs with same token and one rotation"
+	for _, change := range []string{"rotation", "new login", reused} {
 		t.Run(change, func(t *testing.T) {
 			isolateConfig(t)
 			base := &oauth2.Token{AccessToken: "access", RefreshToken: "A"}
@@ -27,12 +47,26 @@ func TestLoginIDAddDuringConsent(t *testing.T) {
 			}
 			stubMailboxLogin(t, func(request []string) []string {
 				current := base
-				for _, r := range []string{"B", "C"} {
+				steps := []string{"B", "C"}
+				before := readLoginRecord(t)
+				if change == reused {
+					// This looks like a legacy rotation followed by an ID
+					// upgrade, so --add still saves the consented grant.
+					record(base)
+					steps = steps[:1]
+				}
+				for _, r := range steps {
 					next := &oauth2.Token{AccessToken: "new", RefreshToken: r}
 					if err := auth.SaveRefreshedToken(current, next); err != nil {
 						t.Fatal(err)
 					}
 					current = next
+				}
+				if change == reused {
+					after := readLoginRecord(t)
+					if after.ID == before.ID || after.Previous == nil {
+						t.Fatal("expected a new login ID and a recorded rotation")
+					}
 				}
 				if change == "new login" {
 					record(&oauth2.Token{AccessToken: "other", RefreshToken: "D"})
@@ -55,14 +89,7 @@ func TestLoginIDAddDuringConsent(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var m struct {
-				ID       string          `json:"login_id"`
-				Previous json.RawMessage `json:"previous_token"`
-			}
-			b, err := os.ReadFile(config.GetGrantedAccessPath())
-			if err != nil || json.Unmarshal(b, &m) != nil || m.ID == "" {
-				t.Fatal("missing login ID")
-			}
+			m := readLoginRecord(t)
 			if m.Previous != nil {
 				t.Fatal("incremental login retained a predecessor from the earlier grant")
 			}

@@ -727,13 +727,17 @@ make tidy       # Tidy go modules
 | `~/.config/gws/token.json` | `0600` | OAuth access/refresh tokens |
 | `~/.config/gws/granted_access.json` | `0600` | Granted access, account and a random local login ID |
 
-A running command can follow multiple refresh-token rotations of the same login. Each login gets a new ID, even for the same account and scopes. The first command that tracks an older login adds an ID to its matching access record under the login lock. No new consent is needed.
+Each login gets a new ID so a running command can follow multiple refresh-token rotations. `gws` adds missing IDs under the login lock without asking for consent.
 
-If the access record is missing, unreadable or has no login ID, a running command can keep using the same refresh token and may miss a new login that reuses it. A different refresh token requires a record showing that the token rotated.
+**Limits of the login check**
 
-Both v1.44.0 and v1.45.0 drop the login ID when they rotate a refresh token, but they record which token they replaced. A running command can follow that rotation if the account, scopes and service access still match. It assigns a new ID under the login lock if needed. Once a command follows a rotation with a missing or different ID, it can follow only one rotation at a time. It stops if two or more occur between checks.
+- A command can keep using a valid access token until refresh. `gws auth login --add` checks before consent and again before saving.
+- If a new login reuses the refresh token and that token rotates once before the next check, even `--add` can miss the new login despite two different valid IDs. When the account, scopes and service access match, this looks like v1.44.0 or v1.45.0 dropping the ID during rotation and another command adding one.
+- If the access record is missing, damaged or lacks an ID, a command may miss a new login that reuses the token. A changed token requires proof of rotation.
+- A command that starts without a usable ID or follows a rotation with a missing or different ID can stop after two or more rotations between checks.
+- If a command cannot save an ID and another command adds one later, the first may stop even with the same token.
 
-If the command cannot save the ID, it can still follow the verified rotation. If another command later adds an ID to that same token, the first command may report a changed login. Check `gws auth status` before retrying.
+Check `gws auth status` before retrying.
 
 **Note:** After upgrading `gws` to a version with new features (e.g., Docs/Slides write commands), you may need to re-authenticate to grant the new OAuth scopes:
 
