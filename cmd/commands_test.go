@@ -478,6 +478,9 @@ func TestSheetsCommands(t *testing.T) {
 		{"add-conditional-format"},
 		{"list-conditional-formats"},
 		{"delete-conditional-format"},
+		{"add-validation"},
+		{"list-validations"},
+		{"delete-validation"},
 	}
 
 	for _, tt := range tests {

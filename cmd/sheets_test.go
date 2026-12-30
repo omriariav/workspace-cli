@@ -1,14 +1,21 @@
 package cmd
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
+	"sync/atomic"
 	"testing"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/oauth2"
+	"google.golang.org/api/option"
+	"google.golang.org/api/sheets/v4"
 )
 
 // TestSheetsCommands_Flags tests that all sheets commands have expected flags
@@ -2460,5 +2467,253 @@ func TestSheetsFreeze_MockServer(t *testing.T) {
 
 	if server == nil {
 		t.Fatal("server not created")
+	}
+}
+
+const validationPlan = `{"sheetId":0,"title":"Plan","gridProperties":{"rowCount":10001,"columnCount":10}}`
+const validationLists = `{"sheetId":42,"title":"O'Brien","gridProperties":{"rowCount":50,"columnCount":27}}`
+const validationBook = `{"sheets":[{"properties":` + validationPlan + `},{"properties":` + validationLists + `}]}`
+
+type validationExchange struct {
+	area     string
+	write    string
+	response string
+}
+
+func checkValidationJSON(t *testing.T, got, want string) {
+	t.Helper()
+	var actual, expected any
+	if err := json.Unmarshal([]byte(got), &actual); err != nil {
+		t.Errorf("invalid JSON %q: %v", got, err)
+	} else if err := json.Unmarshal([]byte(want), &expected); err != nil {
+		t.Errorf("invalid expectation %q: %v", want, err)
+	} else if !reflect.DeepEqual(actual, expected) {
+		t.Errorf("got %s, want %s", got, want)
+	}
+}
+
+// Exercise Cobra, the real Sheets client and the printer. No exchanges means
+// even constructing the service is a failure (invalid command line).
+func runValidation(t *testing.T, exchanges []validationExchange, args ...string) (string, error) {
+	t.Helper()
+	isolateConfig(t)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	var calls atomic.Int32
+	root := &cobra.Command{Use: "sheets", SilenceErrors: true, SilenceUsage: true}
+	root.AddCommand(validationCommands(func(ctx context.Context) (*sheets.Service, error) {
+		if len(exchanges) == 0 {
+			t.Fatal("invalid input reached service construction")
+		}
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			n := int(calls.Add(1))
+			if n > len(exchanges) {
+				t.Errorf("unexpected request %s %s", r.Method, r.URL)
+				http.Error(w, "unexpected", 400)
+				return
+			}
+			step := exchanges[n-1]
+			method, path := "GET", "/v4/spreadsheets/book"
+			fields := "sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))"
+			if step.write != "" {
+				method, path, fields = "POST", path+":batchUpdate", ""
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					t.Error(err)
+				}
+				checkValidationJSON(t, string(body), step.write)
+			} else if step.area != "" {
+				fields = "sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(dataValidation))))"
+			}
+			q := r.URL.Query()
+			if r.Method != method || r.URL.Path != path || q.Get("fields") != fields || strings.Join(q["ranges"], ",") != step.area || q.Has("includeGridData") {
+				t.Errorf("request %d: got %s %s, want %s %s fields=%q ranges=%q", n, r.Method, r.URL, method, path, fields, step.area)
+			}
+			w.Header().Set("Content-Type", "application/json")
+			if step.response == "" {
+				w.WriteHeader(http.StatusBadRequest)
+				_, _ = io.WriteString(w, `{"error":{"code":400,"message":"read failed"}}`)
+				return
+			}
+			_, _ = io.WriteString(w, step.response)
+		}))
+		t.Cleanup(server.Close)
+		return sheets.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "fake"})))
+	})...)
+	root.SetArgs(args)
+	out, err := captureStdout(t, root.Execute)
+	if got := int(calls.Load()); got != len(exchanges) {
+		t.Errorf("got %d requests, want %d", got, len(exchanges))
+	}
+	return out, err
+}
+
+func TestSheetsValidationWrites(t *testing.T) {
+	const plan = `{"sheetId":0,"startRowIndex":1,"endRowIndex":103,"startColumnIndex":5,"endColumnIndex":6}`
+	const lists = `{"sheetId":42,"startRowIndex":0,"endRowIndex":1,"startColumnIndex":0,"endColumnIndex":1}`
+	for _, tc := range []struct {
+		name, target, grid string
+		flags              []string
+		rule               string
+	}{
+		{"dropdown", "Plan!F2:F103", plan, []string{"--rule", "one-of-list", "--values", "To Do, Done!"},
+			`{"condition":{"type":"ONE_OF_LIST","values":[{"userEnteredValue":"To Do"},{"userEnteredValue":"Done!"}]},"strict":false,"showCustomUi":true}`},
+		{"json", "$F$2:$F$103", plan, []string{"--rule", "one-of-list", "--values-json", `["NY, NY","Done"]`, "--strict", "--no-dropdown", "--help-text", "Pick one"},
+			`{"condition":{"type":"ONE_OF_LIST","values":[{"userEnteredValue":"NY, NY"},{"userEnteredValue":"Done"}]},"strict":true,"showCustomUi":false,"inputMessage":"Pick one"}`},
+		{"source", "F2:F103", plan, []string{"--rule", "one-of-range", "--source", "'O''Brien'!Z1:AA10"},
+			`{"condition":{"type":"ONE_OF_RANGE","values":[{"userEnteredValue":"='O''Brien'!$Z$1:$AA$10"}]},"strict":false,"showCustomUi":true}`},
+		{"same sheet", "'O''Brien'!A1", lists, []string{"--rule", "one-of-range", "--source", "B1:B10", "--no-dropdown"},
+			`{"condition":{"type":"ONE_OF_RANGE","values":[{"userEnteredValue":"='O''Brien'!$B$1:$B$10"}]},"strict":false,"showCustomUi":false}`},
+		{"clear", "'O''Brien'!A1", lists, nil, ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			command, status := "delete-validation", "deleted"
+			change := `{"range":` + tc.grid + `,"filteredRowsIncluded":true`
+			if tc.rule != "" {
+				command, status = "add-validation", "added"
+				change += `,"rule":` + tc.rule
+			}
+			write := `{"requests":[{"setDataValidation":` + change + `}}]}`
+			args := append([]string{command, "book", tc.target}, tc.flags...)
+			out, err := runValidation(t, []validationExchange{{response: validationBook}, {write: write, response: "{}"}}, args...)
+			if err != nil {
+				t.Fatal(err)
+			}
+			var result map[string]any
+			if json.Unmarshal([]byte(out), &result) != nil || result["status"] != status || result["range"] != tc.target {
+				t.Errorf("unexpected response %s", out)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationConditions(t *testing.T) {
+	for _, tc := range []struct{ name, kind, value string }{
+		{">", "NUMBER_GREATER", "0"}, {"<", "NUMBER_LESS", "-1.5"}, {"=", "NUMBER_EQ", "=A1"}, {"!=", "NUMBER_NOT_EQ", "1"},
+		{"contains", "TEXT_CONTAINS", "go"}, {"not-contains", "TEXT_NOT_CONTAINS", "stop"}, {"formula", "CUSTOM_FORMULA", "=ISEMAIL(E2)"},
+	} {
+		t.Run(tc.kind, func(t *testing.T) {
+			write := fmt.Sprintf(`{"requests":[{"setDataValidation":{"range":{"sheetId":0,"startRowIndex":1,"endRowIndex":2,"startColumnIndex":4,"endColumnIndex":5},"filteredRowsIncluded":true,"rule":{"condition":{"type":%q,"values":[{"userEnteredValue":%q}]},"strict":true,"showCustomUi":false}}}]}`, tc.kind, tc.value)
+			out, err := runValidation(t, []validationExchange{{response: validationBook}, {write: write, response: "{}"}}, "add-validation", "book", "E2", "--rule", tc.name, "--value", tc.value, "--strict")
+			if err != nil || !strings.Contains(out, tc.kind) {
+				t.Fatalf("output %s, error %v", out, err)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationInvalidInput(t *testing.T) {
+	for _, tc := range []struct{ args, want string }{
+		{"A1", "rule"},
+		{"A1 --rule unknown", "one-of-list"},
+		{"A1 --rule one-of-list", "--values"},
+		{"A1 --rule one-of-list --values=", "empty"},
+		{"A1 --rule one-of-list --values A,,C", "empty"},
+		{"A1 --rule one-of-list --values A,=B1", "literal"},
+		{"A1 --rule one-of-list --values-json []", "array"},
+		{"A1 --rule one-of-list --values-json [null]", "empty"},
+		{"A1 --rule one-of-list --values-json [1]", "array"},
+		{"A1 --rule one-of-list --values-json bad", "array"},
+		{"A1 --rule one-of-list --values A --values-json []", "exactly one"},
+		{"A1 --rule one-of-list --value A", "--value"},
+		{"A1 --rule one-of-range", "--source"},
+		{"A1 --rule one-of-range --source A1:A", "--source"},
+		{"A1 --rule one-of-range --source B1 --values A", "--values"},
+		{"A1 --rule > --source A1", "--source"},
+		{"A1 --rule > --value 0 --no-dropdown", "--no-dropdown"},
+		{"A1 --rule > --value NaN", "number"},
+		{"A1 --rule contains", "--value"},
+		{"A1 --rule formula --value A1", "start"},
+		{"A1 --rule blank", "formula"},
+		{"A1 --rule not-blank", "formula"},
+	} {
+		t.Run(tc.args, func(t *testing.T) {
+			args := append([]string{"add-validation", "book"}, strings.Fields(tc.args)...)
+			out, err := runValidation(t, nil, args...)
+			if err == nil || !strings.Contains(err.Error(), tc.want) || out != "" {
+				t.Errorf("output %q, error %v, want %q", out, err, tc.want)
+			}
+		})
+	}
+	for _, target := range []string{"", "!A1", "Plan!A:A", "A1:", "A2:A", "1:3", "A0", "A1:2", "B2:A1", "A1:A2:B3", "A1?", "A1B2", "'Plan!A1", "A1!B!C1"} {
+		t.Run("range "+target, func(t *testing.T) {
+			if _, err := runValidation(t, nil, "delete-validation", "book", target); err == nil || !strings.Contains(err.Error(), "range") {
+				t.Errorf("invalid target %q: %v", target, err)
+			}
+		})
+	}
+	for _, args := range [][]string{{"delete-validation", "book", "A1", "--strict"}, {"list-validations", "book", "--sheet="}, {"list-validations", ""}} {
+		if _, err := runValidation(t, nil, args...); err == nil {
+			t.Errorf("accepted %v", args)
+		}
+	}
+}
+
+func TestSheetsValidationUnknownSheet(t *testing.T) {
+	for _, args := range [][]string{
+		{"delete-validation", "book", "Missing!A1"},
+		{"add-validation", "book", "Missing!A1", "--rule", ">", "--value", "0"},
+		{"add-validation", "book", "A1", "--rule", "one-of-range", "--source", "Missing!A1"},
+		{"list-validations", "book", "--sheet", "Missing"},
+		{"delete-validation", "book", "Plan!K1"},
+	} {
+		out, err := runValidation(t, []validationExchange{{response: validationBook}}, args...)
+		if err == nil || out != "" || (!strings.Contains(err.Error(), "Missing") && !strings.Contains(err.Error(), "exceeds")) {
+			t.Errorf("%v: output %q, error %v", args, out, err)
+		}
+	}
+}
+
+func TestSheetsValidationList(t *testing.T) {
+	const cell = `{"dataValidation":{"condition":{"type":"ONE_OF_LIST","values":[{"userEnteredValue":"Done"}]},"showCustomUi":true,"inputMessage":"Status"}}`
+	const strict = `{"dataValidation":{"condition":{"type":"ONE_OF_LIST","values":[{"userEnteredValue":"Done"}]},"showCustomUi":true,"inputMessage":"Status","strict":true}}`
+	const row = `{"values":[` + cell + `,` + cell + `]}`
+	const start = `{"sheets":[{"properties":` + validationPlan + `,"data":[{`
+	const second = `{"sheets":[{"properties":` + validationLists + `,"data":[{`
+	exchanges := []validationExchange{
+		{response: validationBook},
+		{area: "'Plan'!A1:J10000", response: start + `"startRow":9998,"startColumn":5,"rowData":[` + row + `,` + row + `]}]}]}`},
+		{area: "'Plan'!A10001:J10001", response: start + `"startRow":10000,"startColumn":5,"rowData":[{"values":[` + cell + `,` + cell + `,` + strict + `,{},` + cell + `]}]}]}]}`},
+		{area: "'O''Brien'!A1:AA50", response: second + `"startColumn":26,"rowData":[{"values":[` + cell + `]},{},{"values":[` + cell + `]}]}]}]}`},
+	}
+	summary := func(sheet, area string, strict bool) string {
+		return fmt.Sprintf(`{"sheet":%q,"range":%q,"strict":%t,"condition":{"type":"ONE_OF_LIST","values":["Done"]},"show_custom_ui":true,"help_text":"Status"}`, sheet, area, strict)
+	}
+	plan := summary("Plan", "F9999:G10001", false) + "," + summary("Plan", "H10001", true) + "," + summary("Plan", "J10001", false)
+	other := summary("O'Brien", "AA1", false) + "," + summary("O'Brien", "AA3", false)
+	out, err := runValidation(t, exchanges, "list-validations", "book")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkValidationJSON(t, out, `{"spreadsheet":"book","rules":[`+plan+","+other+`],"count":5}`)
+	out, err = runValidation(t, exchanges[:3], "list-validations", "book", "--sheet", "Plan")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"Plan","rules":[`+plan+`],"count":3}`)
+	exchanges[3].response = second + `}]}]}`
+	out, err = runValidation(t, []validationExchange{exchanges[0], exchanges[3]}, "list-validations", "book", "--sheet", "O'Brien")
+	if err != nil {
+		t.Fatal(err)
+	}
+	checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"O'Brien","rules":[],"count":0}`)
+	for _, bad := range []string{
+		"", `{"sheets":[]}`, second + `}]}]}`,
+		`{"sheets":[{"properties":` + validationPlan + `}]}`,
+		start + `"startRow":10000,"rowData":[{"values":[{"dataValidation":{}}]}]}]}]}`,
+	} {
+		exchanges[2].response = bad
+		out, err = runValidation(t, exchanges[:3], "list-validations", "book")
+		if err == nil || out != "" || !strings.Contains(err.Error(), "Plan") {
+			t.Errorf("failed read returned %q, err %v", out, err)
+		}
+	}
+}
+
+func TestSheetsValidationDataSource(t *testing.T) {
+	book := strings.Replace(validationBook, `"sheetId":0`, `"sheetId":0,"sheetType":"DATA_SOURCE"`, 1)
+	out, err := runValidation(t, []validationExchange{{response: book}}, "list-validations", "book")
+	if err == nil || out != "" || !strings.Contains(err.Error(), "--sheet") {
+		t.Errorf("expected a suggestion to select a grid sheet, got %q, error %v", out, err)
 	}
 }

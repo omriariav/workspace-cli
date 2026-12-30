@@ -1,6 +1,6 @@
 # Sheets Commands Reference
 
-Complete flag and option reference for `gws sheets` commands — 38 commands total.
+Complete flag and option reference for `gws sheets` commands — 41 commands total.
 
 > **Disclaimer:** `gws` is not the official Google CLI. This is an independent, open-source project not endorsed by or affiliated with Google.
 
@@ -14,7 +14,7 @@ Complete flag and option reference for `gws sheets` commands — 38 commands tot
 
 ## Range Format Reference
 
-Ranges are used by `read`, `write`, `append`, `clear`, `merge`, `unmerge`, `sort`, `format`, `add-named-range`, `add-filter`, and `add-filter-view`.
+Ranges are used by `read`, `write`, `append`, `clear`, `merge`, `unmerge`, `sort`, `format`, `add-named-range`, `add-filter`, `add-filter-view`, `add-validation`, and `delete-validation`.
 
 | Format | Example | Description |
 |--------|---------|-------------|
@@ -23,7 +23,7 @@ Ranges are used by `read`, `write`, `append`, `clear`, `merge`, `unmerge`, `sort
 | `Sheet` | `Sheet1` | All data in a sheet |
 | `Cell:Cell` | `A1:D10` | Range in the first sheet |
 
-**Note:** Unbounded ranges (`A:A`, `1:1`) are NOT supported for `merge`, `unmerge`, and `sort`.
+**Note:** Unbounded ranges (`A:A`, `1:1`) are NOT supported for `merge`, `unmerge`, `sort`, `add-validation`, and `delete-validation`. Validation targets and sources require a single cell or two complete cell references.
 
 ---
 
@@ -947,3 +947,74 @@ gws sheets delete-conditional-format 1abc123xyz --sheet "Sheet1" --index 2
 - Get rule indices from `list-conditional-formats`
 - Indices are 0-based
 - Deleting a rule shifts the indices of subsequent rules
+
+---
+
+## gws sheets add-validation
+
+Set a rule on every cell in the target, replacing any previous validation there, including on filtered rows.
+
+```
+Usage: gws sheets add-validation <spreadsheet-id> <range> --rule <type> [flags]
+```
+
+### Flags
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--rule` | string | required | `one-of-list`, `one-of-range`, `>`, `<`, `=`, `!=`, `contains`, `not-contains` or `formula` |
+| `--values` | string | | Comma-separated literal choices for `one-of-list`. Spaces around entries are trimmed. |
+| `--values-json` | string | | JSON array of strings for `one-of-list`. Preserves commas and spaces. |
+| `--source` | string | | Required for `one-of-range`. A fixed, bounded A1 range on the target sheet or another named sheet. |
+| `--value` | string | | Required for comparisons, text matches and formulas. Numeric comparisons take a number or formula. Start a formula with `=` or `+`. |
+| `--strict` | bool | `false` | Reject invalid input. The default is to warn. |
+| `--no-dropdown` | bool | `false` | Hide the menu for `one-of-list` or `one-of-range`. |
+| `--help-text` | string | | Message shown when entering data. |
+
+For `one-of-list` supply exactly one of `--values` and `--values-json`. Entries cannot be empty or start with `=` or `+`. For blank or nonblank checks use a custom formula. Google Sheets reserves `blank` and `not-blank` for other operations.
+
+### Examples
+
+```bash
+gws sheets add-validation 1abc123xyz 'Plan!F2:F103' --rule one-of-list --values 'To Do,In Progress,Done!' --strict --help-text 'Pick a status'
+gws sheets add-validation 1abc123xyz 'Plan!D2:D103' --rule one-of-list --values-json '["Paris, France","London, UK"]'
+gws sheets add-validation 1abc123xyz 'Plan!B2:B103' --rule one-of-range --source 'Lists!A1:A10' --no-dropdown
+gws sheets add-validation 1abc123xyz 'Plan!C2:C103' --rule '>' --value 0
+gws sheets add-validation 1abc123xyz 'Plan!E2:E103' --rule formula --value '=ISEMAIL(E2)'
+```
+
+Use `A1` or `A1:B10` to target the first sheet. For a name containing an apostrophe, quote the name and double the apostrophe, as in `'O''Brien'!A1:B10`.
+
+---
+
+## gws sheets list-validations
+
+Summarize identical rules in contiguous rectangles across all sheets or on one sheet.
+
+```
+Usage: gws sheets list-validations <spreadsheet-id> [flags]
+```
+
+| Flag | Type | Default | Description |
+|------|------|---------|-------------|
+| `--sheet` | string | all sheets | Exact sheet name |
+
+```bash
+gws sheets list-validations 1abc123xyz --sheet Plan
+```
+
+Each entry in `rules` includes `sheet`, `range`, `condition`, `strict`, `show_custom_ui` and `help_text`. The `count` is the number of rectangles. Reads request only validation and grid metadata in sections. If a read fails the command returns an error and prints no partial list. Connected data sources do not support range reads. Use `--sheet` to select a regular grid sheet in such workbooks.
+
+---
+
+## gws sheets delete-validation
+
+Clear only data validation from the specified cell or bounded A1 range, including filtered rows. Values and formatting stay intact. The default target is the first sheet.
+
+```
+Usage: gws sheets delete-validation <spreadsheet-id> <range>
+```
+
+```bash
+gws sheets delete-validation 1abc123xyz 'Plan!F2:F103'
+```

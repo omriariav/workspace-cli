@@ -499,6 +499,9 @@ reactivations request `meetings.space.readonly` for the write.
 | `gws sheets add-conditional-format <id> <range>` | Add conditional format rule (`--rule`, `--value`, `--bg-color`, `--bold`) |
 | `gws sheets list-conditional-formats <id>` | List conditional format rules (`--sheet`) |
 | `gws sheets delete-conditional-format <id>` | Delete conditional format rule (`--sheet`, `--index`) |
+| `gws sheets add-validation <id> <range>` | Set or replace validation in a bounded range (`--rule one-of-list --values 'To Do,Done'`, `--values-json`, `--rule one-of-range --source`, `--strict`, `--no-dropdown`, `--help-text`) |
+| `gws sheets list-validations <id>` | List validation rules by range on all sheets or one named sheet (`--sheet`) |
+| `gws sheets delete-validation <id> <range>` | Clear only data validation in a bounded range |
 
 ### Slides
 

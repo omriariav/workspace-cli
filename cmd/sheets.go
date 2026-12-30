@@ -400,6 +400,62 @@ var sheetsDeleteConditionalFormatCmd = &cobra.Command{
 	RunE:  runSheetsDeleteConditionalFormat,
 }
 
+// Build fresh commands so request tests can run the same handlers against
+// a local Sheets service without changing the shared client factory.
+func validationCommands(service validationService) []*cobra.Command {
+	add := &cobra.Command{
+		Use:   "add-validation <spreadsheet-id> <range>",
+		Short: "Set a dropdown or another data validation rule",
+		Long: `Set a rule on every cell in a bounded A1 range, including filtered rows.
+This replaces any existing validation there. Without a sheet name the first
+sheet is used. Invalid input shows a warning unless you pass --strict.
+
+Use one-of-list with --values or --values-json, or one-of-range with --source.
+Use --value with >, <, =, !=, contains, not-contains or formula.`,
+		Example: `  gws sheets add-validation ID 'Plan!F2:F103' --rule one-of-list --values 'To do,Done' --strict
+  gws sheets add-validation ID 'Plan!B2:B100' --rule one-of-range --source 'Lists!A1:A10'
+  gws sheets add-validation ID C2:C50 --rule '>' --value 0`,
+		Args: validationArgs(2),
+		RunE: service.runSheetsAddValidation,
+	}
+	add.Flags().String("rule", "", "Validation type (required)")
+	add.Flags().String("values", "", "Comma-separated dropdown entries")
+	add.Flags().String("values-json", "", "JSON array of strings for entries containing commas")
+	add.Flags().String("source", "", "Bounded A1 range of allowed values (defaults to the target sheet)")
+	add.Flags().String("value", "", "Comparison value or formula starting with = or +")
+	add.Flags().Bool("strict", false, "Reject invalid input instead of warning")
+	add.Flags().Bool("no-dropdown", false, "Hide the dropdown for a list or range rule")
+	add.Flags().String("help-text", "", "Message to show when entering data")
+	add.MarkFlagRequired("rule")
+
+	list := &cobra.Command{
+		Use:   "list-validations <spreadsheet-id>",
+		Short: "List data validation rules by range across all sheets or one sheet",
+		Args:  validationArgs(1),
+		RunE:  service.runSheetsListValidations,
+	}
+	list.Flags().String("sheet", "", "Limit results to this sheet name")
+	remove := &cobra.Command{
+		Use:   "delete-validation <spreadsheet-id> <range>",
+		Short: "Clear only data validation in a bounded A1 range, including filtered rows",
+		Args:  validationArgs(2),
+		RunE:  service.runSheetsDeleteValidation,
+	}
+	return []*cobra.Command{add, list, remove}
+}
+
+func validationArgs(n int) cobra.PositionalArgs {
+	return func(cmd *cobra.Command, args []string) error {
+		if err := cobra.ExactArgs(n)(cmd, args); err != nil {
+			return err
+		}
+		if strings.TrimSpace(args[0]) == "" {
+			return fmt.Errorf("provide a spreadsheet ID")
+		}
+		return nil
+	}
+}
+
 func init() {
 	rootCmd.AddCommand(sheetsCmd)
 	sheetsCmd.AddCommand(sheetsInfoCmd)
@@ -614,6 +670,14 @@ func init() {
 	sheetsDeleteConditionalFormatCmd.Flags().Int64("index", 0, "0-based index of the rule to delete (required)")
 	sheetsDeleteConditionalFormatCmd.MarkFlagRequired("sheet")
 	sheetsDeleteConditionalFormatCmd.MarkFlagRequired("index")
+
+	sheetsCmd.AddCommand(validationCommands(func(ctx context.Context) (*sheets.Service, error) {
+		factory, err := client.NewFactory(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return factory.Sheets()
+	})...)
 }
 
 func runSheetsInfo(cmd *cobra.Command, args []string) error {
@@ -3073,4 +3137,57 @@ func runSheetsDeleteConditionalFormat(cmd *cobra.Command, args []string) error {
 		"sheet":       sheetName,
 		"index":       index,
 	})
+}
+
+func (service validationService) runSheetsAddValidation(cmd *cobra.Command, args []string) error {
+	rule, source, err := validationRule(cmd)
+	if err != nil {
+		return usageErrorf("%v", err)
+	}
+	return service.setValidation(cmd, args, rule, source)
+}
+
+func (service validationService) runSheetsDeleteValidation(cmd *cobra.Command, args []string) error {
+	return service.setValidation(cmd, args, nil, nil)
+}
+
+func (service validationService) runSheetsListValidations(cmd *cobra.Command, args []string) error {
+	name, _ := cmd.Flags().GetString("sheet")
+	if cmd.Flags().Changed("sheet") && strings.TrimSpace(name) == "" {
+		return usageErrorf("give a name with --sheet or omit it to list all sheets")
+	}
+	ctx := cmd.Context()
+	p := GetPrinter()
+	svc, err := service(ctx)
+	if err != nil {
+		return p.PrintError(err)
+	}
+	tabs, err := validationSheets(ctx, svc, args[0])
+	if err != nil {
+		return p.PrintError(err)
+	}
+	found := false
+	rules := []map[string]any{}
+	for _, tab := range tabs {
+		if name != "" && tab.Title != name {
+			continue
+		}
+		found = true
+		if tab.SheetType == "OBJECT" {
+			continue
+		}
+		rows, err := sheetValidations(ctx, svc, args[0], tab)
+		if err != nil {
+			return p.PrintError(fmt.Errorf("failed to list validations for %q: %w", tab.Title, err))
+		}
+		rules = append(rules, rows...)
+	}
+	if !found {
+		return p.PrintError(fmt.Errorf("sheet %q not found", name))
+	}
+	out := map[string]any{"spreadsheet": args[0], "rules": rules, "count": len(rules)}
+	if name != "" {
+		out["sheet"] = name
+	}
+	return p.Print(out)
 }
