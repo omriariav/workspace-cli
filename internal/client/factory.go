@@ -263,18 +263,19 @@ func canonicalService(s string) string {
 
 // newService preserves the generated client's normal setup when unlimited.
 // WithHTTPClient overrides WithTokenSource, so build the signed transport
-// first using the same Google auth stack as the generated services. Pace
-// each HTTP attempt before it fetches a token, so a long queue cannot age it.
+// first using the same Google auth stack as the generated services.
 func newService[S any](ctx context.Context, ts oauth2.TokenSource, build func(context.Context, ...option.ClientOption) (*S, error)) (*S, error) {
 	authOpt := option.WithTokenSource(ts)
-	if processLimit.Load() == nil {
+	limit := processLimit.Load()
+	if limit == nil {
 		return build(ctx, authOpt)
 	}
 	c, _, err := htransport.NewClient(ctx, authOpt, internaloption.EnableNewAuthLibrary())
 	if err != nil {
 		return nil, err
 	}
-	return build(ctx, option.WithHTTPClient(APIClient(c)))
+	c.Transport = &limitedTransport{limit: limit, base: c.Transport, signed: true}
+	return build(ctx, option.WithHTTPClient(c))
 }
 
 // Gmail returns the Gmail service client.

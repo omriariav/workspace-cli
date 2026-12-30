@@ -75,15 +75,28 @@ func (b *trackedBody) Close() error { b.closed = true; return nil }
 func TestRateLimitCancellation(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		useTestLimit(t, "1/m")
-		l := processLimit.Load()
+		client := APIClient(&http.Client{Transport: roundTripFunc(func(*http.Request) (*http.Response, error) {
+			return &http.Response{StatusCode: 200, Body: http.NoBody}, nil
+		})})
+		send := func(ctx context.Context) error {
+			req, err := http.NewRequestWithContext(ctx, "GET", "https://example.invalid", nil)
+			if err != nil {
+				return err
+			}
+			resp, err := client.Do(req)
+			if err != nil {
+				return err
+			}
+			return resp.Body.Close()
+		}
 		start := time.Now()
-		if err := l.wait(t.Context()); err != nil {
+		if err := send(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
 		done := make(chan error, 1)
-		go func() { done <- l.wait(ctx) }()
+		go func() { done <- send(ctx) }()
 		synctest.Wait()
 		// A second waiter must be cancellable even while the first owns the timer.
 		queued, stop := context.WithTimeout(t.Context(), time.Second)
@@ -105,12 +118,12 @@ func TestRateLimitCancellation(t *testing.T) {
 		if err := <-done; !errors.Is(err, context.Canceled) || time.Since(start) != time.Second {
 			t.Fatalf("timer cancellation: %v after %s", err, time.Since(start))
 		}
-		if err := l.wait(t.Context()); err != nil || time.Since(start) != time.Minute {
+		if err := send(t.Context()); err != nil || time.Since(start) != time.Minute {
 			t.Fatal("canceled waiters consumed a slot")
 		}
 		time.Sleep(3 * time.Minute)
 		for range 2 {
-			if err := l.wait(t.Context()); err != nil {
+			if err := send(t.Context()); err != nil {
 				t.Fatal(err)
 			}
 		}

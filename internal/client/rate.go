@@ -4,8 +4,10 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptrace"
 	"strconv"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 )
@@ -40,11 +42,10 @@ func ConfigureRateLimit(value string, set bool) error {
 }
 
 // Only the next request runs a timer. Queued callers can cancel without
-// reserving a future slot, and idle time never accumulates burst credit.
-func (l *rateLimit) wait(ctx context.Context) error {
+// reserving a future slot. On success the caller owns the turn until release.
+func (l *rateLimit) acquire(ctx context.Context) error {
 	select {
 	case l.turn <- struct{}{}:
-		defer func() { <-l.turn }()
 	case <-ctx.Done():
 		return ctx.Err()
 	}
@@ -53,30 +54,56 @@ func (l *rateLimit) wait(ctx context.Context) error {
 		defer timer.Stop()
 		select {
 		case <-ctx.Done():
-			return ctx.Err()
 		case <-timer.C:
 		}
 	}
 	if err := ctx.Err(); err != nil {
+		l.release(false)
 		return err
 	}
-	l.next = time.Now().Add(l.interval)
 	return nil
 }
 
+func (l *rateLimit) release(sent bool) {
+	if sent {
+		l.next = time.Now().Add(l.interval)
+	}
+	<-l.turn
+}
+
 type limitedTransport struct {
-	limit *rateLimit
-	base  http.RoundTripper
+	limit  *rateLimit
+	base   http.RoundTripper
+	signed bool
 }
 
 func (t *limitedTransport) RoundTrip(req *http.Request) (*http.Response, error) {
-	if err := t.limit.wait(req.Context()); err != nil {
+	if err := t.limit.acquire(req.Context()); err != nil {
 		if req.Body != nil {
 			req.Body.Close()
 		}
 		return nil, err
 	}
-	return t.base.RoundTrip(req)
+	if !t.signed {
+		t.limit.release(true)
+		return t.base.RoundTrip(req)
+	}
+
+	// Queue before the SDK selects a token, but start the interval only
+	// after authentication, when the request headers go out. A slow refresh
+	// cannot bunch requests together, and responses can still overlap.
+	// Trace hooks may run more than once or after RoundTrip returns.
+	var once sync.Once
+	release := func(sent bool) { once.Do(func() { t.limit.release(sent) }) }
+	// A token source can outlive the request that triggered its refresh.
+	stop := context.AfterFunc(req.Context(), func() { release(false) })
+	defer stop()
+	trace := &httptrace.ClientTrace{WroteHeaders: func() { release(true) }}
+	resp, err := t.base.RoundTrip(req.WithContext(httptrace.WithClientTrace(req.Context(), trace)))
+	// Free the turn on auth failure. Count a response even if the transport
+	// did not report a header write.
+	release(resp != nil)
+	return resp, err
 }
 
 // APIClient applies the process limit only to API traffic. Never install
