@@ -135,8 +135,8 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 		return false
 	}
 	if was == now {
-		// v1.44.0 writes no ID. With a matching grant we keep using
-		// the same token, even though a new login could have reused it.
+		// Older versions write no login ID. With a matching grant we
+		// keep using the same token even if a new login reused it.
 		// A different token still needs rotation evidence below.
 		return r.LoginID == "" || r.LoginID == start.LoginID
 	}
@@ -151,7 +151,7 @@ func (l *Login) acceptLocked(current *oauth2.Token) bool {
 		if !sharedID {
 			l.directOnly = true
 		}
-		// v1.44.0 drops the ID. We may be first to see the rotation.
+		// We may be first to see a rotation that dropped the login ID.
 		// Even if saving the ID fails, the predecessor proves this
 		// step and the untagged record still guards the grant.
 		r.ensureLoginIDLocked()
