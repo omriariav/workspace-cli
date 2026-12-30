@@ -54,7 +54,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.45.0** - Opt-in full Gmail mailbox access, more accurate read-only reports and clearer guidance for Gmail searches and Workspace Events subscriptions.
+**v1.46.0** - Gmail reports incomplete thread lists and failed archives. Sheets supports data validation and Slides supports native lists. Long-running commands can follow multiple refresh token rotations.
 
 ## Roadmap
 

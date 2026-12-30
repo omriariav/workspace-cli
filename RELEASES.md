@@ -1,5 +1,23 @@
 # Releases
 
+## v1.46.0
+
+**Gmail reports incomplete results, Sheets adds dropdowns and Slides adds native lists**
+
+- **Gmail thread lists** ([#249](https://github.com/omriariav/workspace-cli/pull/249), fixes [#248](https://github.com/omriariav/workspace-cli/issues/248)). `gws gmail list` used to silently omit threads it couldn't read. It now retries rate limits and server errors up to 12 times, with up to three minutes of waiting across the whole listing. If a thread disappears (HTTP 404), its ID appears in `not_found_thread_ids` without causing a failure.
+- **Archiving a thread** ([#249](https://github.com/omriariav/workspace-cli/pull/249)). `gws gmail archive-thread` now reports `partial` when some message updates fail and `failed` when all fail. Previously both cases showed `archived`. Successful updates stay in effect.
+- **Sheets data validation** ([#247](https://github.com/omriariav/workspace-cli/pull/247), fixes [#204](https://github.com/omriariav/workspace-cli/issues/204)). Use `gws sheets add-validation` to set a dropdown or another rule on a cell or bounded range. `list-validations` groups rules by range and lists skipped connected data source sheets in `skipped_sheets` by default. `delete-validation` clears the rule and keeps cell values and formatting.
+- **Slides lists** ([#251](https://github.com/omriariav/workspace-cli/pull/251), fixes [#203](https://github.com/omriariav/workspace-cli/issues/203)). Use `gws slides add-bullets` and `remove-bullets` to add or remove bullets, numbering or checkbox markers in a shape or table cell.
+- **Long-running commands** ([#246](https://github.com/omriariav/workspace-cli/pull/246), fixes [#234](https://github.com/omriariav/workspace-cli/issues/234)). A command can now continue when other gws commands rotate the refresh token several times between checks, as long as the stored login ID and grants stay the same.
+
+**Upgrade notes**
+
+- Check the exit code in scripts. Both `gmail list` and `gmail archive-thread` now exit nonzero on failures that previously returned success. For archives, check the `archived`, `failed` and `total` counts.
+- If a listing page fails or Gmail denies access on the first thread lookup, `gmail list` returns only an error. For other unresolved thread lookups, it returns the readable threads with `status: incomplete`, `incomplete_count` and `incomplete_thread_ids`. The count and IDs cover failed and unattempted lookups, even with `--all`. The `--raw` option still lists individual messages.
+- `gmail list` writes `Fetched page N` and retry progress to stderr only in text format or when stderr is a terminal. `--quiet` suppresses both.
+- `sheets list-validations` keeps results in memory. For spreadsheets with millions of separate validation ranges, use `--sheet` to scan one grid sheet at a time.
+- Default permissions are unchanged. gws stores a local login ID in `granted_access.json`. Older versions can drop it during refresh. See [limits of the login check](README.md#credential-storage).
+
 ## v1.45.0
 
 **Gmail permissions and search, read-only access and Workspace Events subscriptions**
