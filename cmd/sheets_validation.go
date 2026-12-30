@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
@@ -63,9 +64,13 @@ func validationRetryAfter(header string, now time.Time) time.Duration {
 	if header == "" {
 		return 0
 	}
-	// Cap before converting to a duration, even for overflowing values.
+	// An overflowing delay still exceeds the budget. Never wrap it to a
+	// shorter duration or round it down to the available wait.
 	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-		return time.Duration(min(seconds, uint64(maxValidationWait/time.Second))) * time.Second
+		if seconds > math.MaxInt64/uint64(time.Second) {
+			return math.MaxInt64
+		}
+		return time.Duration(seconds) * time.Second
 	}
 	if when, err := http.ParseTime(header); err == nil {
 		return when.Sub(now)
@@ -86,10 +91,14 @@ func (r *validationReads) get(ctx context.Context, call *sheets.SpreadsheetsGetC
 		if r.retries >= maxValidationRetries || r.waited >= maxValidationWait {
 			return nil, err
 		}
-		// Retry-After sets a lower bound within the remaining wait budget.
-		backoff := min((time.Second<<attempt)+rand.N(time.Second), 64*time.Second)
+		// Only local backoff can be shortened. Retry-After is a minimum.
+		remaining := maxValidationWait - r.waited
 		after := validationRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
-		delay := min(max(backoff, after), maxValidationWait-r.waited)
+		if after > remaining {
+			return nil, err
+		}
+		backoff := min((time.Second<<attempt)+rand.N(time.Second), 64*time.Second, remaining)
+		delay := max(backoff, after)
 		if r.progress != nil {
 			fmt.Fprintf(r.progress, "Sheets read quota reached (HTTP 429). Waiting %s before retrying.\n", delay.Round(time.Millisecond))
 		}
@@ -255,11 +264,21 @@ func validationRule(cmd *cobra.Command) (*sheets.DataValidationRule, *validation
 		if s == "" {
 			return nil, nil, fmt.Errorf("--rule %s requires a non-empty --value", name)
 		}
-		formula := (value[0] == '=' || value[0] == '+') && len(s) > 1
+		formula := value[0] == '=' || value[0] == '+'
 		if name == "formula" && !formula {
 			return nil, nil, fmt.Errorf("start the formula in --value with = or +")
 		}
-		if strings.HasPrefix(kind, "NUMBER_") && !formula {
+		numeric := strings.HasPrefix(kind, "NUMBER_")
+		// Text rules can search for literal markers such as "++".
+		if formula && (name == "formula" || numeric) {
+			body := strings.TrimLeftFunc(value, func(r rune) bool {
+				return r == '=' || r == '+' || unicode.IsSpace(r)
+			})
+			if body == "" {
+				return nil, nil, fmt.Errorf("provide an expression after = or + in --value")
+			}
+		}
+		if numeric && !formula {
 			n, err := strconv.ParseFloat(s, 64)
 			if err != nil || math.IsInf(n, 0) || math.IsNaN(n) {
 				return nil, nil, fmt.Errorf("--rule %s requires a number or formula in --value", name)

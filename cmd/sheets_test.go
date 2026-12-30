@@ -2620,6 +2620,8 @@ func TestSheetsValidationConditions(t *testing.T) {
 	for _, tc := range []struct{ name, kind, value string }{
 		{">", "NUMBER_GREATER", "0"}, {"<", "NUMBER_LESS", "-1.5"}, {"=", "NUMBER_EQ", "=A1"}, {"!=", "NUMBER_NOT_EQ", "1"},
 		{"contains", "TEXT_CONTAINS", "go"}, {"not-contains", "TEXT_NOT_CONTAINS", "stop"}, {"formula", "CUSTOM_FORMULA", "=ISEMAIL(E2)"},
+		{"contains", "TEXT_CONTAINS", "=="}, {"not-contains", "TEXT_NOT_CONTAINS", "++"},
+		{"formula", "CUSTOM_FORMULA", "=+A1"}, {">", "NUMBER_GREATER", "+A1"},
 	} {
 		t.Run(tc.kind, func(t *testing.T) {
 			write := fmt.Sprintf(`{"requests":[{"setDataValidation":{"range":{"sheetId":0,"startRowIndex":1,"endRowIndex":2,"startColumnIndex":4,"endColumnIndex":5},"filteredRowsIncluded":true,"rule":{"condition":{"type":%q,"values":[{"userEnteredValue":%q}]},"strict":true,"showCustomUi":false}}}]}`, tc.kind, tc.value)
@@ -2628,6 +2630,19 @@ func TestSheetsValidationConditions(t *testing.T) {
 				t.Fatalf("output %s, error %v", out, err)
 			}
 		})
+	}
+}
+
+func TestSheetsValidationEmptyFormula(t *testing.T) {
+	for _, rule := range []string{"formula", ">", "<", "=", "!="} {
+		for _, value := range []string{"==", "++", "= ", "+ =\t+\u00a0="} {
+			t.Run(rule+"/"+value, func(t *testing.T) {
+				out, err := runValidation(t, nil, "add-validation", "book", "A1", "--rule", rule, "--value", value)
+				if resolveExitError(err, io.Discard) != ExitUsage || out != "" || !strings.Contains(err.Error(), "--value") {
+					t.Errorf("expected a --value usage error, got output %q and error %v", out, err)
+				}
+			})
+		}
 	}
 }
 
@@ -2833,8 +2848,12 @@ func TestSheetsValidationQuotaExhaustion(t *testing.T) {
 	for _, tc := range []struct {
 		name, header string
 		waits        int
+		wantTotal    time.Duration
 	}{
-		{"backoff", "", 8}, {"oversized retry after", "9999999999999999999999999", 1},
+		{"backoff", "", 8, 3 * time.Minute},
+		{"over budget", "181", 0, 0},
+		{"overflow", "9999999999999999999999999", 0, 0},
+		{"future date", "Fri, 01 Jan 2100 00:00:00 GMT", 0, 0},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exchanges := []validationExchange{{response: validationBook}, {area: "'Plan'!A1:J10000", response: first}}
@@ -2859,7 +2878,7 @@ func TestSheetsValidationQuotaExhaustion(t *testing.T) {
 			stderr := captureStderrStr(t, func() {
 				out, err = runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book")
 			})
-			if total != 3*time.Minute || calls != tc.waits || out != "" || resolveExitError(err, io.Discard) != ExitTransient {
+			if total != tc.wantTotal || calls != tc.waits || out != "" || resolveExitError(err, io.Discard) != ExitTransient {
 				t.Errorf("waited %v in %d calls, stdout %q, error %v", total, calls, out, err)
 			}
 			if !json.Valid([]byte(stderr)) || !strings.Contains(stderr, "429") {
@@ -2970,7 +2989,7 @@ func TestSheetsValidationQuotaResume(t *testing.T) {
 	exchanges := []validationExchange{
 		{status: 429, retryAfter: "115"}, {response: validationBook},
 		{area: first, response: prefix + `"startRow":9999,"rowData":[` + cell + `]}]}]}`},
-		{area: last, status: 429, retryAfter: "120"},
+		{area: last, status: 429, retryAfter: "65"},
 		{area: last, response: prefix + `"startRow":10000,"rowData":[` + cell + `]}]}]}`},
 	}
 	var delays []time.Duration
@@ -2978,7 +2997,16 @@ func TestSheetsValidationQuotaResume(t *testing.T) {
 		delays = append(delays, d)
 		return nil
 	}
-	out, err := runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book", "--sheet", "Plan")
+	// A server delay equal to the remaining budget fits. One second
+	// longer must fail without another wait, read or partial result.
+	tooLong := append([]validationExchange{}, exchanges[:4]...)
+	tooLong[3].retryAfter = "66"
+	out, err := runValidationWithWait(t, t.Context(), wait, tooLong, "list-validations", "book", "--sheet", "Plan")
+	if resolveExitError(err, io.Discard) != ExitTransient || out != "" || !reflect.DeepEqual(delays, []time.Duration{115 * time.Second}) {
+		t.Fatalf("waits %v, output %q, error %v", delays, out, err)
+	}
+	delays = nil
+	out, err = runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book", "--sheet", "Plan")
 	if err != nil || !reflect.DeepEqual(delays, []time.Duration{115 * time.Second, 65 * time.Second}) {
 		t.Fatalf("waits %v, error %v", delays, err)
 	}
