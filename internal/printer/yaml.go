@@ -3,6 +3,7 @@ package printer
 import (
 	"errors"
 	"io"
+	"time"
 
 	"gopkg.in/yaml.v3"
 )
@@ -32,9 +33,7 @@ func (p *YAMLPrinter) Print(data interface{}) error {
 func (p *YAMLPrinter) PrintError(err error) error {
 	enc := yaml.NewEncoder(p.errW)
 	enc.SetIndent(2)
-	encErr := enc.Encode(map[string]interface{}{
-		"error": err.Error(),
-	})
+	encErr := enc.Encode(describeError(err, time.Now()))
 	printed := &AlreadyPrintedError{Err: err}
 	if encErr != nil {
 		return errors.Join(printed, encErr)

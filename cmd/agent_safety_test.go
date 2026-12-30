@@ -905,6 +905,14 @@ func TestWithScopeHint_IsPartOfTheStructuredError(t *testing.T) {
 		t.Errorf("error field = %q", doc["error"])
 	}
 
+	// A limit can say "insufficient" even when the login is fine.
+	for _, reason := range []string{"rateLimitExceeded", "userRateLimitExceeded", "quotaExceeded", "dailyLimitExceeded"} {
+		limit := &googleapi.Error{Code: 403, Message: "insufficient quota", Errors: []googleapi.ErrorItem{{Reason: reason}}}
+		if got := withScopeHint(limit); got != limit {
+			t.Errorf("unexpected scope hint for %s: %v", reason, got)
+		}
+	}
+
 	// No hint for an unrelated failure, a full-access service, or when
 	// another credential is in use.
 	if got := withScopeHint(errors.New("boom")); got.Error() != "boom" {

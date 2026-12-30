@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/omriariav/workspace-cli/internal/apierr"
 	"github.com/omriariav/workspace-cli/internal/auth"
 	"github.com/omriariav/workspace-cli/internal/config"
 	"github.com/omriariav/workspace-cli/internal/printer"
@@ -107,10 +108,10 @@ func emitVersionNotice(cmd *cobra.Command, w io.Writer, quietFlag, suppressEnv b
 // Exit codes per the #190 contract:
 //
 //	0 — success
-//	1 — generic API / runtime error
+//	1 — generic API / runtime error, including exhausted quotas
 //	2 — CLI usage error (wrong args, unknown flag)
-//	3 — auth failure (HTTP 401 / 403)
-//	4 — transient / retryable (HTTP 429, 5xx)
+//	3 — auth failure (HTTP 401 / other 403)
+//	4 — transient / retryable (HTTP 429, rate-only 403, 5xx)
 const (
 	ExitOK        = 0
 	ExitError     = 1
@@ -229,10 +230,16 @@ var cobraUsageErrorPrefixes = []string{
 func exitCodeForError(err error) int {
 	var apiErr *googleapi.Error
 	if errors.As(err, &apiErr) {
+		switch apierr.LimitType(apiErr) {
+		case apierr.RateLimit:
+			return ExitTransient
+		case apierr.QuotaExceeded:
+			return ExitError
+		}
 		switch {
 		case apiErr.Code == 401 || apiErr.Code == 403:
 			return ExitAuth
-		case apiErr.Code == 429 || apiErr.Code >= 500:
+		case apiErr.Code >= 500:
 			return ExitTransient
 		}
 	}

@@ -15,6 +15,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/omriariav/workspace-cli/internal/apierr"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
@@ -3068,7 +3069,7 @@ func TestSheetsValidationQuotaRetryAfter(t *testing.T) {
 		{now.Add(80 * time.Second).Format(http.TimeFormat), 80 * time.Second},
 		{"nonsense", 0}, {"-1", 0}, {"", 0},
 	} {
-		if got := validationRetryAfter(tc.header, now); got != tc.want {
+		if got, _ := apierr.RetryAfter(tc.header, now); got != tc.want {
 			t.Errorf("%q gave %v, want %v", tc.header, got, tc.want)
 		}
 	}

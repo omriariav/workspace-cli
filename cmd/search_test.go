@@ -1,10 +1,15 @@
 package cmd
 
 import (
+	"bytes"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
+
+	"github.com/omriariav/workspace-cli/internal/printer"
 )
 
 func TestSearchCommand_Flags(t *testing.T) {
@@ -177,5 +182,22 @@ func TestSearch_ErrorResponse(t *testing.T) {
 	}
 	if errResp.Error.Message != "Invalid API key" {
 		t.Errorf("expected error 'Invalid API key', got '%s'", errResp.Error.Message)
+	}
+}
+
+func TestSearchLimitError(t *testing.T) {
+	resp := &http.Response{
+		StatusCode: http.StatusForbidden,
+		Header:     http.Header{"Retry-After": {"23"}},
+		Body:       io.NopCloser(strings.NewReader(`{"error":{"message":"slow down","errors":[{"reason":"rateLimitExceeded"}]}}`)),
+	}
+	var stderr bytes.Buffer
+	p := printer.NewWithWriters(io.Discard, &stderr, "json")
+	if got := resolveExitError(p.PrintError(searchResponseError(resp)), &stderr); got != ExitTransient {
+		t.Errorf("exit %d, want %d", got, ExitTransient)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(stderr.Bytes(), &out); err != nil || out["error"] != "search failed: slow down" || out["error_type"] != "rate_limit" || out["retry_after_seconds"] != float64(23) {
+		t.Errorf("unexpected error output %q", stderr.String())
 	}
 }

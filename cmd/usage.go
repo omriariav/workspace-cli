@@ -19,7 +19,7 @@ package cmd
 //                                                  → p.PrintError(...)
 //   - Wrapping a Google API error (fmt.Errorf("failed to X: %w", err))
 //                                                  → p.PrintError(...)
-//     (exitCodeForError will map 401/403/429/5xx to 3/4 automatically)
+//     (exitCodeForError distinguishes auth, quota and transient failures)
 //
 // State-only sites intentionally exit 1, since their cause is server-
 // or file-side, not the user's invocation.

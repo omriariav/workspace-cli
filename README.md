@@ -663,6 +663,27 @@ $ gws calendar events --days 1
 }
 ```
 
+### Exit codes and API limits
+
+| Exit | Meaning |
+|------|---------|
+| 0 | Success |
+| 1 | Runtime or API failure, including an exhausted quota |
+| 2 | Invalid command usage |
+| 3 | HTTP 401 or a 403 with missing, mixed or unrecognized reasons, including permission denials |
+| 4 | HTTP 429, a rate-limit 403 or a server error (5xx) |
+
+For Google API errors, JSON and YAML keep the original `error` on stderr.
+Text mode keeps the `Error:` line. All three formats add `error_type` for known limits.
+
+- `rate_limit` (exit 4) means HTTP 429 or a 403 with only `rateLimitExceeded` or `userRateLimitExceeded` reasons. Back off before retrying. Check for partial success before repeating a write.
+- `quota_exceeded` (exit 1) means a 403 with only `quotaExceeded`, `dailyLimitExceeded`, `dailyLimitExceededUnreg` or `variableTermExpiredDailyExceeded` reasons. Check the quota or wait for it to reset. Signing in again won't replenish it.
+
+For these limits and 5xx errors, `retry_after_seconds` appears only when Google
+sends a usable `Retry-After` header. It gives the minimum delay in whole seconds.
+An HTTP date is rounded up to the next second. An explicit zero is preserved.
+`--quiet` suppresses diagnostics and preserves the exit code.
+
 ### Programmatic mode: `--raw` and `--params`
 
 Several list/get commands accept two extra flags for scripting:

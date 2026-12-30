@@ -9,6 +9,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
+	"google.golang.org/api/googleapi"
 )
 
 var searchCmd = &cobra.Command{
@@ -98,13 +99,7 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	defer resp.Body.Close()
 
 	if resp.StatusCode != http.StatusOK {
-		var errResp struct {
-			Error struct {
-				Message string `json:"message"`
-			} `json:"error"`
-		}
-		_ = json.NewDecoder(resp.Body).Decode(&errResp)
-		return p.PrintError(fmt.Errorf("search failed: %s", errResp.Error.Message))
+		return p.PrintError(searchResponseError(resp))
 	}
 
 	// Parse response
@@ -156,4 +151,25 @@ func runSearch(cmd *cobra.Command, args []string) error {
 		"results":       results,
 		"count":         len(results),
 	})
+}
+
+// Custom Search uses HTTP directly. Keep the original message on stderr
+// and expose the status, reasons and retry header to the common error path.
+type searchError struct{ api *googleapi.Error }
+
+func (e *searchError) Error() string { return "search failed: " + e.api.Message }
+func (e *searchError) Unwrap() error { return e.api }
+
+func searchResponseError(resp *http.Response) error {
+	var reply struct {
+		Error struct {
+			Message string                `json:"message"`
+			Errors  []googleapi.ErrorItem `json:"errors"`
+		} `json:"error"`
+	}
+	_ = json.NewDecoder(resp.Body).Decode(&reply)
+	return &searchError{api: &googleapi.Error{
+		Code: resp.StatusCode, Header: resp.Header,
+		Message: reply.Error.Message, Errors: reply.Error.Errors,
+	}}
 }
