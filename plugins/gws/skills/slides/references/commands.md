@@ -273,7 +273,7 @@ One of `--object-id` or `--notes` is required.
 
 ## gws slides update-text-style
 
-Updates text styling within a shape (bold, italic, font, color).
+Updates text styling within a shape (bold, italic, font, color). Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
 ```
 Usage: gws slides update-text-style <presentation-id> [flags]
@@ -282,8 +282,8 @@ Usage: gws slides update-text-style <presentation-id> [flags]
 | Flag | Type | Default | Required | Description |
 |------|------|---------|----------|-------------|
 | `--object-id` | string | | Yes | Shape containing text |
-| `--from` | int | 0 | No | Start index |
-| `--to` | int | | No | End index (if omitted, applies to all) |
+| `--from` | int | 0 | No | Zero-based start index, inclusive |
+| `--to` | int | End of text | No | End index, exclusive |
 | `--bold` | bool | false | No | Make text bold |
 | `--italic` | bool | false | No | Make text italic |
 | `--underline` | bool | false | No | Underline text |
@@ -406,7 +406,7 @@ Usage: gws slides update-table-border <presentation-id> [flags]
 
 ## gws slides update-paragraph-style
 
-Updates paragraph-level formatting (alignment, spacing).
+Updates alignment and spacing for every paragraph that overlaps the selection. Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
 ```
 Usage: gws slides update-paragraph-style <presentation-id> [flags]
@@ -415,8 +415,8 @@ Usage: gws slides update-paragraph-style <presentation-id> [flags]
 | Flag | Type | Default | Required | Description |
 |------|------|---------|----------|-------------|
 | `--object-id` | string | | Yes | Shape containing text |
-| `--from` | int | 0 | No | Start index |
-| `--to` | int | | No | End index (if omitted, applies to all) |
+| `--from` | int | 0 | No | Zero-based start index, inclusive |
+| `--to` | int | End of text | No | End index, exclusive |
 | `--alignment` | string | | No | Text alignment: `START`, `CENTER`, `END`, `JUSTIFIED` |
 | `--line-spacing` | float | | No | Line spacing percentage (100 = single) |
 | `--space-above` | float | | No | Space above paragraph in points |
@@ -469,7 +469,7 @@ Usage: gws slides remove-bullets <presentation-id> --object-id <shape-id> [flags
 | `--to` | int | End of text | No | Exclusive end index, greater than the start |
 | `--row`, `--col` | int | | For tables | Zero-based cell coordinates, supplied together |
 
-Both commands return `object_id` for a shape or `table_id`, `row` and `col` for a cell. Text indexes are zero-based Unicode code units. Omit both bounds for all text, or use `--from` alone for the rest of the text.
+Both commands return `object_id` for a shape or `table_id`, `row` and `col` for a cell. Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
 ---
 

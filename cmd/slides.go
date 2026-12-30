@@ -143,15 +143,39 @@ var slidesDeleteTextCmd = &cobra.Command{
 	RunE:  runSlidesDeleteText,
 }
 
-var slidesUpdateTextStyleCmd = &cobra.Command{
-	Use:   "update-text-style <presentation-id>",
-	Short: "Change font formatting",
-	Long: `Updates text styling within a shape.
+type slidesStyleService func(context.Context) (*slides.Service, error)
+
+const slidesTextRangeHelp = `Text indexes count UTF-16 code units, so many emoji count as two.
+Use --from alone to select from that index to the end, or --to alone to
+start at zero. Omit both bounds for all text.`
+
+func addSlidesStyleFlags(cmd *cobra.Command) {
+	cmd.Long += "\n\n" + slidesTextRangeHelp
+	cmd.Flags().String("object-id", "", "Shape containing text (required)")
+	cmd.MarkFlagRequired("object-id")
+	cmd.Flags().Int("from", 0, "Start text index (zero-based, inclusive)")
+	cmd.Flags().Int("to", -1, "End text index (exclusive, defaults to end of text)")
+}
+
+func newSlidesUpdateTextStyleCmd(service slidesStyleService) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "update-text-style <presentation-id>",
+		Short: "Change font formatting",
+		Long: `Updates text styling within a shape.
 
 Supports bold, italic, underline, font size, font family, and text color.
 Color should be specified as hex "#RRGGBB".`,
-	Args: cobra.ExactArgs(1),
-	RunE: runSlidesUpdateTextStyle,
+		Args: cobra.ExactArgs(1),
+		RunE: service.runSlidesUpdateTextStyle,
+	}
+	addSlidesStyleFlags(cmd)
+	cmd.Flags().Bool("bold", false, "Make text bold")
+	cmd.Flags().Bool("italic", false, "Make text italic")
+	cmd.Flags().Bool("underline", false, "Underline text")
+	cmd.Flags().Float64("font-size", 0, "Font size in points")
+	cmd.Flags().String("font-family", "", "Font family name")
+	cmd.Flags().String("color", "", "Text color as hex #RRGGBB")
+	return cmd
 }
 
 var slidesUpdateTransformCmd = &cobra.Command{
@@ -211,14 +235,22 @@ Styles: solid, dashed, dotted.`,
 	RunE: runSlidesUpdateTableBorder,
 }
 
-var slidesUpdateParagraphStyleCmd = &cobra.Command{
-	Use:   "update-paragraph-style <presentation-id>",
-	Short: "Paragraph formatting",
-	Long: `Updates paragraph-level formatting within a shape.
+func newSlidesUpdateParagraphStyleCmd(service slidesStyleService) *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "update-paragraph-style <presentation-id>",
+		Short: "Paragraph formatting",
+		Long: `Updates every paragraph that overlaps the selected text in a shape.
 
 Supports alignment, line spacing, and paragraph spacing.`,
-	Args: cobra.ExactArgs(1),
-	RunE: runSlidesUpdateParagraphStyle,
+		Args: cobra.ExactArgs(1),
+		RunE: service.runSlidesUpdateParagraphStyle,
+	}
+	addSlidesStyleFlags(cmd)
+	cmd.Flags().String("alignment", "", "Text alignment: START, CENTER, END, JUSTIFIED")
+	cmd.Flags().Float64("line-spacing", 0, "Line spacing percentage (e.g., 100 for single, 200 for double)")
+	cmd.Flags().Float64("space-above", 0, "Space above paragraph in points")
+	cmd.Flags().Float64("space-below", 0, "Space below paragraph in points")
+	return cmd
 }
 
 // Slides BulletGlyphPreset values, with the API default first.
@@ -262,10 +294,7 @@ Valid presets
 		cmd.Long = `Remove bullets or numbering from every paragraph overlapping the text range.
 Slides adds indentation to preserve the visual nesting of each paragraph.`
 	}
-	cmd.Long += `
-
-Text indexes count Unicode code units. Omit both bounds for all text.
-Use --from alone to continue to the end or --to alone to start at zero.
+	cmd.Long += "\n\n" + slidesTextRangeHelp + `
 Choose exactly one target. Use --object-id for a shape or --table-id with
 both --row and --col for a table cell.`
 	cmd.Flags().String("object-id", "", "Shape ID (mutually exclusive with --table-id)")
@@ -358,14 +387,14 @@ func init() {
 	slidesCmd.AddCommand(slidesReplaceTextCmd)
 	slidesCmd.AddCommand(slidesDeleteObjectCmd)
 	slidesCmd.AddCommand(slidesDeleteTextCmd)
-	slidesCmd.AddCommand(slidesUpdateTextStyleCmd)
+	slidesCmd.AddCommand(newSlidesUpdateTextStyleCmd(newSlidesService))
 	slidesCmd.AddCommand(slidesUpdateTransformCmd)
 	slidesCmd.AddCommand(slidesCreateTableCmd)
 	slidesCmd.AddCommand(slidesInsertTableRowsCmd)
 	slidesCmd.AddCommand(slidesDeleteTableRowCmd)
 	slidesCmd.AddCommand(slidesUpdateTableCellCmd)
 	slidesCmd.AddCommand(slidesUpdateTableBorderCmd)
-	slidesCmd.AddCommand(slidesUpdateParagraphStyleCmd)
+	slidesCmd.AddCommand(newSlidesUpdateParagraphStyleCmd(newSlidesService))
 	slidesCmd.AddCommand(newSlidesBulletsCmd("add-bullets", newSlidesService))
 	slidesCmd.AddCommand(newSlidesBulletsCmd("remove-bullets", newSlidesService))
 	slidesCmd.AddCommand(slidesUpdateShapeCmd)
@@ -454,18 +483,6 @@ func init() {
 	slidesDeleteTextCmd.Flags().String("slide-id", "", "Slide object ID (required with --notes)")
 	slidesDeleteTextCmd.Flags().Int("slide-number", 0, "Slide number, 1-indexed (required with --notes)")
 
-	// Update-text-style flags
-	slidesUpdateTextStyleCmd.Flags().String("object-id", "", "Shape containing text (required)")
-	slidesUpdateTextStyleCmd.Flags().Int("from", 0, "Start index")
-	slidesUpdateTextStyleCmd.Flags().Int("to", -1, "End index (if omitted, applies to all text)")
-	slidesUpdateTextStyleCmd.Flags().Bool("bold", false, "Make text bold")
-	slidesUpdateTextStyleCmd.Flags().Bool("italic", false, "Make text italic")
-	slidesUpdateTextStyleCmd.Flags().Bool("underline", false, "Underline text")
-	slidesUpdateTextStyleCmd.Flags().Float64("font-size", 0, "Font size in points")
-	slidesUpdateTextStyleCmd.Flags().String("font-family", "", "Font family name")
-	slidesUpdateTextStyleCmd.Flags().String("color", "", "Text color as hex #RRGGBB")
-	slidesUpdateTextStyleCmd.MarkFlagRequired("object-id")
-
 	// Update-transform flags
 	slidesUpdateTransformCmd.Flags().String("object-id", "", "Element to transform (required)")
 	slidesUpdateTransformCmd.Flags().Float64("x", 0, "X position in points")
@@ -521,16 +538,6 @@ func init() {
 	slidesUpdateTableBorderCmd.MarkFlagRequired("table-id")
 	slidesUpdateTableBorderCmd.MarkFlagRequired("row")
 	slidesUpdateTableBorderCmd.MarkFlagRequired("col")
-
-	// Update-paragraph-style flags
-	slidesUpdateParagraphStyleCmd.Flags().String("object-id", "", "Shape containing text (required)")
-	slidesUpdateParagraphStyleCmd.Flags().Int("from", 0, "Start index")
-	slidesUpdateParagraphStyleCmd.Flags().Int("to", -1, "End index (if omitted, applies to all text)")
-	slidesUpdateParagraphStyleCmd.Flags().String("alignment", "", "Text alignment: START, CENTER, END, JUSTIFIED")
-	slidesUpdateParagraphStyleCmd.Flags().Float64("line-spacing", 0, "Line spacing percentage (e.g., 100 for single, 200 for double)")
-	slidesUpdateParagraphStyleCmd.Flags().Float64("space-above", 0, "Space above paragraph in points")
-	slidesUpdateParagraphStyleCmd.Flags().Float64("space-below", 0, "Space below paragraph in points")
-	slidesUpdateParagraphStyleCmd.MarkFlagRequired("object-id")
 
 	// Update-shape flags
 	slidesUpdateShapeCmd.Flags().String("object-id", "", "Shape to update (required)")
@@ -2077,24 +2084,37 @@ func runSlidesDeleteText(cmd *cobra.Command, args []string) error {
 	return p.Print(result)
 }
 
-func runSlidesUpdateTextStyle(cmd *cobra.Command, args []string) error {
-	p := GetPrinter()
-	ctx := context.Background()
-
-	factory, err := client.NewFactory(ctx)
-	if err != nil {
-		return p.PrintError(err)
+func slidesStyleRange(cmd *cobra.Command) (*slides.Range, error) {
+	flags := cmd.Flags()
+	from, _ := flags.GetInt("from")
+	to, _ := flags.GetInt("to")
+	if from < 0 {
+		return nil, usageErrorf("--from must be non-negative")
 	}
+	start, end := int64(from), int64(to)
+	// Style commands use a negative end index for the end of the text.
+	if to >= 0 {
+		return &slides.Range{Type: "FIXED_RANGE", StartIndex: &start, EndIndex: &end}, nil
+	}
+	if flags.Changed("from") {
+		return &slides.Range{Type: "FROM_START_INDEX", StartIndex: &start}, nil
+	}
+	return &slides.Range{Type: "ALL"}, nil
+}
 
-	svc, err := factory.Slides()
+func (service slidesStyleService) runSlidesUpdateTextStyle(cmd *cobra.Command, args []string) error {
+	textRange, err := slidesStyleRange(cmd)
+	if err != nil {
+		return err
+	}
+	p := GetPrinter()
+	svc, err := service(cmd.Context())
 	if err != nil {
 		return p.PrintError(err)
 	}
 
 	presentationID := args[0]
 	objectID, _ := cmd.Flags().GetString("object-id")
-	fromIndex, _ := cmd.Flags().GetInt("from")
-	toIndex, _ := cmd.Flags().GetInt("to")
 	bold, _ := cmd.Flags().GetBool("bold")
 	italic, _ := cmd.Flags().GetBool("italic")
 	underline, _ := cmd.Flags().GetBool("underline")
@@ -2144,21 +2164,6 @@ func runSlidesUpdateTextStyle(cmd *cobra.Command, args []string) error {
 
 	if len(fields) == 0 {
 		return usageErrorf("no style changes specified")
-	}
-
-	var textRange *slides.Range
-	if toIndex < 0 {
-		textRange = &slides.Range{
-			Type: "ALL",
-		}
-	} else {
-		startIdx := int64(fromIndex)
-		endIdx := int64(toIndex)
-		textRange = &slides.Range{
-			StartIndex: &startIdx,
-			EndIndex:   &endIdx,
-			Type:       "FIXED_RANGE",
-		}
 	}
 
 	requests := []*slides.Request{
@@ -2619,24 +2624,19 @@ func runSlidesUpdateTableBorder(cmd *cobra.Command, args []string) error {
 	})
 }
 
-func runSlidesUpdateParagraphStyle(cmd *cobra.Command, args []string) error {
-	p := GetPrinter()
-	ctx := context.Background()
-
-	factory, err := client.NewFactory(ctx)
+func (service slidesStyleService) runSlidesUpdateParagraphStyle(cmd *cobra.Command, args []string) error {
+	textRange, err := slidesStyleRange(cmd)
 	if err != nil {
-		return p.PrintError(err)
+		return err
 	}
-
-	svc, err := factory.Slides()
+	p := GetPrinter()
+	svc, err := service(cmd.Context())
 	if err != nil {
 		return p.PrintError(err)
 	}
 
 	presentationID := args[0]
 	objectID, _ := cmd.Flags().GetString("object-id")
-	fromIndex, _ := cmd.Flags().GetInt("from")
-	toIndex, _ := cmd.Flags().GetInt("to")
 	alignment, _ := cmd.Flags().GetString("alignment")
 	lineSpacing, _ := cmd.Flags().GetFloat64("line-spacing")
 	spaceAbove, _ := cmd.Flags().GetFloat64("space-above")
@@ -2670,21 +2670,6 @@ func runSlidesUpdateParagraphStyle(cmd *cobra.Command, args []string) error {
 
 	if len(fields) == 0 {
 		return usageErrorf("no paragraph style changes specified")
-	}
-
-	var textRange *slides.Range
-	if toIndex < 0 {
-		textRange = &slides.Range{
-			Type: "ALL",
-		}
-	} else {
-		startIdx := int64(fromIndex)
-		endIdx := int64(toIndex)
-		textRange = &slides.Range{
-			StartIndex: &startIdx,
-			EndIndex:   &endIdx,
-			Type:       "FIXED_RANGE",
-		}
 	}
 
 	requests := []*slides.Request{
