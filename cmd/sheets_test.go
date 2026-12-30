@@ -2812,11 +2812,52 @@ func TestSheetsValidationRelativeDate(t *testing.T) {
 }
 
 func TestSheetsValidationDataSource(t *testing.T) {
-	book := strings.Replace(validationBook, `"sheetId":0`, `"sheetId":0,"sheetType":"DATA_SOURCE"`, 1)
-	out, err := runValidation(t, []validationExchange{{response: book}}, "list-validations", "book")
-	if err == nil || out != "" || !strings.Contains(err.Error(), "--sheet") {
-		t.Errorf("expected a suggestion to select a grid sheet, got %q, error %v", out, err)
-	}
+	const source = `{"properties":{"sheetId":1,"title":"Sales","sheetType":"DATA_SOURCE"}}`
+	const grid = `{"sheetId":2,"title":"Plan","gridProperties":{"rowCount":1,"columnCount":1}}`
+	const mixed = `{"sheets":[` + source + `,{"properties":` + grid + `},{"properties":{"sheetId":3,"title":"Costs","sheetType":"DATA_SOURCE"}}]}`
+	const data = `{"sheets":[{"properties":` + grid + `,"data":[{"rowData":[{"values":[{"dataValidation":{"condition":{"type":"BOOLEAN"}}}]}]}]}]}`
+	const rule = `{"sheet":"Plan","range":"A1","condition":{"type":"BOOLEAN","values":[]},"strict":false,"show_custom_ui":false,"help_text":""}`
+	const skipped = `{"title":"Sales","reason":"connected data sources do not support range reads"}`
+	t.Run("mixed", func(t *testing.T) {
+		out, err := runValidation(t, []validationExchange{
+			{response: mixed}, {area: "'Plan'!A1", response: data},
+		}, "list-validations", "book")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkValidationJSON(t, out, `{"spreadsheet":"book","rules":[`+rule+`],"count":1,"skipped_sheets":[`+skipped+`,
+			{"title":"Costs","reason":"connected data sources do not support range reads"}]}`)
+	})
+	t.Run("only data source", func(t *testing.T) {
+		out, err := runValidation(t, []validationExchange{{response: `{"sheets":[` + source + `]}`}}, "list-validations", "book")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkValidationJSON(t, out, `{"spreadsheet":"book","rules":[],"count":0,"skipped_sheets":[`+skipped+`]}`)
+	})
+	t.Run("named data source", func(t *testing.T) {
+		out, err := runValidation(t, []validationExchange{{response: mixed}}, "list-validations", "book", "--sheet", "Sales")
+		if err == nil || out != "" || err.Error() != `failed to list validations for "Sales": connected data sources do not support range reads, select a grid sheet with --sheet` {
+			t.Errorf("expected the connected sheet error, got %q, error %v", out, err)
+		}
+	})
+	t.Run("named grid", func(t *testing.T) {
+		out, err := runValidation(t, []validationExchange{
+			{response: mixed}, {area: "'Plan'!A1", response: data},
+		}, "list-validations", "book", "--sheet", "Plan")
+		if err != nil {
+			t.Fatal(err)
+		}
+		checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"Plan","rules":[`+rule+`],"count":1}`)
+	})
+	t.Run("grid read error", func(t *testing.T) {
+		out, err := runValidation(t, []validationExchange{
+			{response: mixed}, {area: "'Plan'!A1", status: 503},
+		}, "list-validations", "book")
+		if resolveExitError(err, io.Discard) != ExitTransient || out != "" {
+			t.Errorf("expected a failed read without partial output, got %q, error %v", out, err)
+		}
+	})
 }
 
 func TestSheetsValidationQuotaRecovery(t *testing.T) {

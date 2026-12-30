@@ -430,8 +430,12 @@ Use --value with >, <, =, !=, contains, not-contains or formula.`,
 
 	list := &cobra.Command{
 		Use:   "list-validations <spreadsheet-id>",
-		Short: "List data validation rules by range across all sheets or one sheet",
-		Long: `List data validation rules by range across all sheets or one sheet.
+		Short: "List data validation rules by range across a spreadsheet or one sheet",
+		Long: `List data validation rules by range. By default, connected data source
+sheets are skipped and reported in skipped_sheets with a title and reason.
+The field is omitted if none are skipped. Selecting a connected data source
+with --sheet returns an error.
+
 Large spreadsheets can take several minutes. If Sheets limits reads (HTTP 429),
 gws retries up to 12 times with at most three minutes of waiting in total.
 Use --sheet to limit the scan to one sheet.`,
@@ -3175,12 +3179,19 @@ func (service validationService) runSheetsListValidations(cmd *cobra.Command, ar
 	}
 	found := false
 	rules := []map[string]any{}
+	var skipped []map[string]string
 	for _, tab := range tabs {
 		if name != "" && tab.Title != name {
 			continue
 		}
 		found = true
 		if tab.SheetType == "OBJECT" {
+			continue
+		}
+		if name == "" && tab.SheetType == "DATA_SOURCE" {
+			skipped = append(skipped, map[string]string{
+				"title": tab.Title, "reason": "connected data sources do not support range reads",
+			})
 			continue
 		}
 		rows, err := reads.sheetValidations(ctx, svc, args[0], tab)
@@ -3193,6 +3204,9 @@ func (service validationService) runSheetsListValidations(cmd *cobra.Command, ar
 		return p.PrintError(fmt.Errorf("sheet %q not found", name))
 	}
 	out := map[string]any{"spreadsheet": args[0], "rules": rules, "count": len(rules)}
+	if len(skipped) > 0 {
+		out["skipped_sheets"] = skipped
+	}
 	if name != "" {
 		out["sheet"] = name
 	}

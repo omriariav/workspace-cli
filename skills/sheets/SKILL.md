@@ -454,7 +454,9 @@ Use a single cell or a bounded A1 range such as `Plan!F2:F103`. Without a sheet 
 gws sheets list-validations <spreadsheet-id> [--sheet <name>]
 ```
 
-Lists all sheets by default. Each entry in `rules` describes a rectangle of cells with the same validation. `count` counts rectangles. Only validation and grid metadata are requested. A failed read returns an error without a partial list. For workbooks with connected data sources, use `--sheet` to select a regular grid sheet.
+Each entry in `rules` describes a rectangle of cells with the same validation. `count` counts rectangles. Only validation and grid metadata are requested. A failed read returns an error without a partial list.
+
+The default scan skips connected data source sheets. When any are skipped, `skipped_sheets` lists each `title` and `reason`. If all sheets are skipped, `rules` is empty and `count` is 0. Naming a connected data source with `--sheet` returns an error.
 
 Very large spreadsheets can take several minutes. On HTTP 429, the command retries up to 12 times and waits up to three minutes in total. Use `--sheet` to scan one sheet.
 

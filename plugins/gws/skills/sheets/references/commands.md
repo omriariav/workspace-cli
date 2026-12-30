@@ -989,7 +989,7 @@ Use `A1` or `A1:B10` to target the first sheet. For a name containing an apostro
 
 ## gws sheets list-validations
 
-Summarize identical rules in contiguous rectangles across all sheets or on one sheet.
+Summarize identical rules in contiguous rectangles across a spreadsheet or on one sheet.
 
 ```
 Usage: gws sheets list-validations <spreadsheet-id> [flags]
@@ -997,13 +997,15 @@ Usage: gws sheets list-validations <spreadsheet-id> [flags]
 
 | Flag | Type | Default | Description |
 |------|------|---------|-------------|
-| `--sheet` | string | all sheets | Exact sheet name |
+| `--sheet` | string | all grid sheets | Exact sheet name |
 
 ```bash
 gws sheets list-validations 1abc123xyz --sheet Plan
 ```
 
-Each entry in `rules` includes `sheet`, `range`, `condition`, `strict`, `show_custom_ui` and `help_text`. The `count` is the number of rectangles. Reads request only validation and grid metadata in sections. If a read fails the command returns an error and prints no partial list. Connected data sources do not support range reads. Use `--sheet` to select a regular grid sheet in such workbooks.
+Each entry in `rules` includes `sheet`, `range`, `condition`, `strict`, `show_custom_ui` and `help_text`. The `count` is the number of rectangles. Reads request only validation and grid metadata in sections. If a read fails the command returns an error and prints no partial list.
+
+The default scan skips connected data source sheets. When any are skipped, `skipped_sheets` lists each `title` and `reason`. If all sheets are skipped, `rules` is empty and `count` is 0. Naming a connected data source with `--sheet` returns an error.
 
 Very large spreadsheets can take several minutes. On HTTP 429, the command retries up to 12 times and waits up to three minutes in total. Use `--sheet` to scan one sheet.
 
