@@ -43,9 +43,11 @@ may have matched --query. Use gws gmail thread <thread-id> to find the
 matching message's id.
 
 If a listed thread disappears (404), its ID appears in not_found_thread_ids.
-Temporary read failures get up to 12 retries and three minutes of waiting
-across the listing. An incomplete list exits nonzero and includes the results
-read so far, incomplete_count and incomplete_thread_ids, even with --all.
+The entire listing allows up to 12 retries and three minutes of waiting.
+If a listing page fails or Gmail denies access on the first thread lookup,
+the command returns only an error. For other unresolved lookups, it exits
+nonzero and returns readable threads, incomplete_count and
+incomplete_thread_ids, even with --all.
 Use --raw to list individual messages.`,
 	RunE: runGmailList,
 }

@@ -8,6 +8,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -3403,6 +3404,28 @@ func gmailListRun(t *testing.T, steps []gmailStep, args ...string) (result gmail
 
 const gmailIDs = `{"threads":[{"id":"a"},{"id":"b"}]}`
 const gmailDetail = `{"messages":[{"id":"old","payload":{"headers":[{"name":"Subject","value":"Subject"}]},"labelIds":["Z"]},{"id":"latest","labelIds":["A","Z"]}]}`
+
+func TestGmailRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.December, 30, 12, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		name, header string
+		want         time.Duration
+	}{
+		{"seconds", " 61 ", 61 * time.Second},
+		{"HTTP date", now.Add(90 * time.Second).Format(http.TimeFormat), 90 * time.Second},
+		{"past date", now.Add(-time.Minute).Format(http.TimeFormat), -time.Minute},
+		{"malformed", "in two minutes", 0},
+		{"empty", "", 0},
+		{"duration overflow", "9223372037", math.MaxInt64},
+		{"integer overflow", "18446744073709551616", math.MaxInt64},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := gmailRetryAfter(tc.header, now); got != tc.want {
+				t.Errorf("gmailRetryAfter(%q) = %v, want %v", tc.header, got, tc.want)
+			}
+		})
+	}
+}
 
 func TestGmailListReadRecovery(t *testing.T) {
 	for _, tc := range []struct {
