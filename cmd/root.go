@@ -11,6 +11,7 @@ import (
 
 	"github.com/omriariav/workspace-cli/internal/apierr"
 	"github.com/omriariav/workspace-cli/internal/auth"
+	"github.com/omriariav/workspace-cli/internal/client"
 	"github.com/omriariav/workspace-cli/internal/config"
 	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/omriariav/workspace-cli/internal/updatecheck"
@@ -37,7 +38,10 @@ var rootCmd = &cobra.Command{
 
 It provides structured, token-efficient access to Gmail, Calendar, Drive,
 Docs, Sheets, Slides, Tasks, Chat, Forms, Contacts, Groups, Keep,
-Workspace Events, and Custom Search.`,
+Workspace Events, and Custom Search.
+
+To space out Google API requests, run gws gmail list --all --rate-limit 5/s.
+Each gws process has its own limit. Separate processes do not share it.`,
 	// SilenceErrors prevents Cobra from re-printing errors we already
 	// emitted via PrintError (stderr structured JSON). SilenceUsage
 	// prevents the auto-generated help dump on validation failures —
@@ -48,6 +52,10 @@ Workspace Events, and Custom Search.`,
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		executedCmd = cmd
+		rate, _ := cmd.Flags().GetString("rate-limit")
+		if err := client.ConfigureRateLimit(rate, cmd.Flags().Changed("rate-limit")); err != nil {
+			return usageErrorf("%s", err)
+		}
 		emitVersionNotice(cmd, os.Stderr, quiet, os.Getenv("GWS_NO_UPDATE_CHECK") != "")
 		// Cobra checks required flags after this hook. Check them first,
 		// so an incomplete command reports its usage error instead of
@@ -253,6 +261,7 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&format, "format", "json", "output format: json, text, or yaml")
 	rootCmd.PersistentFlags().BoolVar(&quiet, "quiet", false, "suppress output (useful for scripted actions)")
 
+	rootCmd.PersistentFlags().String("rate-limit", "", "space Google API requests across this process (N/s or N/m, e.g. 5/s)")
 	rootCmd.PersistentFlags().String("access-token", "", "use an externally managed OAuth access token (prefer the GWS_ACCESS_TOKEN env var; a flag value is visible in process listings)")
 	rootCmd.PersistentFlags().Bool("yes", false, "skip the confirmation prompt for sensitive commands (when confirm_sensitive is on)")
 	rootCmd.PersistentFlags().Bool("schema", false, "print this command's flags and arguments as JSON and exit without running it")

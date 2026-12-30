@@ -1,12 +1,13 @@
 package cmd
 
 import (
-	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 
+	"github.com/omriariav/workspace-cli/internal/client"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
 	"google.golang.org/api/googleapi"
@@ -42,6 +43,10 @@ func init() {
 }
 
 func runSearch(cmd *cobra.Command, args []string) error {
+	return runSearchWithClient(cmd, args, http.DefaultClient)
+}
+
+func runSearchWithClient(cmd *cobra.Command, args []string, base *http.Client) error {
 	p := GetPrinter()
 
 	// Get credentials
@@ -86,14 +91,19 @@ func runSearch(cmd *cobra.Command, args []string) error {
 	}
 
 	// Make request
-	ctx := context.Background()
+	ctx := cmd.Context()
 	req, err := http.NewRequestWithContext(ctx, "GET", baseURL+"?"+params.Encode(), nil)
 	if err != nil {
 		return p.PrintError(fmt.Errorf("failed to create request: %w", err))
 	}
 
-	resp, err := http.DefaultClient.Do(req)
+	resp, err := client.APIClient(base).Do(req)
 	if err != nil {
+		// A URL error includes the query string, which contains the API key.
+		var urlErr *url.Error
+		if errors.As(err, &urlErr) {
+			err = urlErr.Err
+		}
 		return p.PrintError(fmt.Errorf("search request failed: %w", err))
 	}
 	defer resp.Body.Close()

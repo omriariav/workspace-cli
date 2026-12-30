@@ -109,6 +109,18 @@ gws tasks lists
 
 Add `--format text` for human-readable output, or `--format yaml` for YAML.
 
+### Limit Google API requests
+
+Use the global `--rate-limit` flag with a positive whole number of requests per second (`N/s`) or minute (`N/m`). For example, this command starts at most five requests per second, spaced at least 200 ms apart.
+
+```bash
+gws gmail list --all --rate-limit 5/s
+```
+
+The first request starts immediately. Each page, individual lookup and retry counts. Parallel requests and all Google services, including `gws search`, share one limit within the process. Two `gws` processes run independently. Without the flag, `gws` adds no spacing, even with `--all`.
+
+Sign-in, token refresh, update checks and downloads from other hosts are excluded.
+
 ## Commands
 
 ### Auth
