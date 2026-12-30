@@ -182,7 +182,7 @@ func LoadGrantedServices() []string {
 // account is the stable Google account ID the token belongs to ("" if it
 // could not be determined).
 func SaveGrantedAccess(access map[string]string, scopes []string, account string, token *oauth2.Token) error {
-	return saveGrantedRecord(grantedAccessRecord{Token: tokenFingerprint(token), Services: access, Scopes: scopes, Account: account})
+	return saveGrantedRecord(grantedAccessRecord{LoginID: newLoginID(), Token: tokenFingerprint(token), Services: access, Scopes: scopes, Account: account})
 }
 
 // saveGrantedRecord writes the access record atomically. A variable so
@@ -275,6 +275,8 @@ func GrantedServicesFor(token *oauth2.Token) []string {
 
 // grantedAccessRecord is the on-disk form of the access metadata.
 type grantedAccessRecord struct {
+	// LoginID is new for every login. Rotations carry it forward unchanged.
+	LoginID loginID `json:"login_id,omitempty"`
 	// Token is a fingerprint of the refresh token the levels describe.
 	Token    string            `json:"token"`
 	Services map[string]string `json:"services"`
@@ -370,6 +372,12 @@ var exchangeRefreshToken = func(ctx context.Context, clientID, clientSecret stri
 // saveErr is non-nil when the refresh worked but could not be stored; the
 // returned token is still usable for the current command.
 func EnsureFreshToken(ctx context.Context, clientID, clientSecret string, loaded *oauth2.Token) (token *oauth2.Token, saveErr, err error) {
+	login := Login{token: loaded}
+	return login.ensureFreshToken(ctx, clientID, clientSecret)
+}
+
+func (l *Login) ensureFreshToken(ctx context.Context, clientID, clientSecret string) (token *oauth2.Token, saveErr, err error) {
+	loaded := l.token
 	if loaded == nil {
 		return nil, nil, fmt.Errorf("no token")
 	}
@@ -404,7 +412,7 @@ func EnsureFreshToken(ctx context.Context, clientID, clientSecret string, loaded
 	if loadErr != nil {
 		return nil, nil, ErrLoginRemoved
 	}
-	if !sameAuthorization(loaded, current) {
+	if !l.acceptLocked(current) {
 		return nil, nil, ErrLoginChanged
 	}
 	if current.Valid() {
@@ -494,12 +502,12 @@ func sameAuthorization(loaded, current *oauth2.Token) bool {
 }
 
 // GuardedTokenSource returns a token source for the stored login whose
-// every refresh goes through EnsureFreshToken: under the login lock,
+// every refresh uses the same path as EnsureFreshToken: under the login lock,
 // checked against what is on disk, and saved. A long-running command
 // whose token expires midway therefore refreshes the same safe way a new
 // command does, instead of refreshing privately and discarding the result.
 func GuardedTokenSource(ctx context.Context, clientID, clientSecret string, token *oauth2.Token, onSaveError func(error)) oauth2.TokenSource {
-	return &guardedTokenSource{ctx: ctx, clientID: clientID, clientSecret: clientSecret, current: token, onSaveError: onSaveError}
+	return &guardedTokenSource{ctx: ctx, clientID: clientID, clientSecret: clientSecret, login: TrackLogin(token), onSaveError: onSaveError}
 }
 
 type guardedTokenSource struct {
@@ -507,21 +515,21 @@ type guardedTokenSource struct {
 	ctx          context.Context
 	clientID     string
 	clientSecret string
-	current      *oauth2.Token
+	login        Login
 	onSaveError  func(error)
 }
 
 func (g *guardedTokenSource) Token() (*oauth2.Token, error) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
-	token, saveErr, err := EnsureFreshToken(g.ctx, g.clientID, g.clientSecret, g.current)
+	token, saveErr, err := g.login.ensureFreshToken(g.ctx, g.clientID, g.clientSecret)
 	if err != nil {
 		return nil, err
 	}
 	if saveErr != nil && g.onSaveError != nil {
 		g.onSaveError(saveErr)
 	}
-	g.current = token
+	g.login.token = token
 	return token, nil
 }
 

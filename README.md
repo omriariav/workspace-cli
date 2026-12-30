@@ -728,6 +728,19 @@ make tidy       # Tidy go modules
 |------|-------------|----------|
 | `~/.config/gws/config.yaml` | `0600` | OAuth client ID/secret, preferences |
 | `~/.config/gws/token.json` | `0600` | OAuth access/refresh tokens |
+| `~/.config/gws/granted_access.json` | `0600` | Granted access, account and a random local login ID |
+
+Each login gets a new ID so a running command can follow multiple refresh-token rotations. `gws` adds missing IDs under the login lock without asking for consent.
+
+**Limits of the login check**
+
+- A command can keep using a valid access token until refresh. `gws auth login --add` checks before consent and again before saving.
+- If a new login reuses the refresh token and that token rotates once before the next check, even `--add` can miss the new login despite two different valid IDs. When the account, scopes and service access match, this looks like v1.44.0 or v1.45.0 dropping the ID during rotation and another command adding one.
+- If the access record is missing, damaged or lacks an ID, a command may miss a new login that reuses the token. A changed token requires proof of rotation.
+- A command that starts without a usable ID or follows a rotation with a missing or different ID can stop after two or more rotations between checks.
+- If a command cannot save an ID and another command adds one later, the first may stop even with the same token.
+
+Check `gws auth status` before retrying.
 
 **Note:** After upgrading `gws` to a version with new features (e.g., Docs/Slides write commands), you may need to re-authenticate to grant the new OAuth scopes:
 
