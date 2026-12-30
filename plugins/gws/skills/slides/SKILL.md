@@ -246,9 +246,11 @@ gws slides delete-text <presentation-id> --notes --slide-number <n> [flags]
 gws slides update-text-style <presentation-id> --object-id <id> [flags]
 ```
 
+Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
+
 **Flags:**
 - `--object-id string` — Shape containing text (required)
-- `--from int` / `--to int` — Text range (optional)
+- `--from int` / `--to int` — Zero-based start (inclusive) and end (exclusive)
 - `--bold` / `--italic` / `--underline` — Boolean styles
 - `--font-size float` — Size in points
 - `--font-family string` — Font name
@@ -327,9 +329,11 @@ gws slides update-table-border <presentation-id> --table-id <id> --row <r> --col
 gws slides update-paragraph-style <presentation-id> --object-id <id> [flags]
 ```
 
+Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two. The style applies to every paragraph that overlaps the selection.
+
 **Flags:**
 - `--object-id string` — Shape containing text (required)
-- `--from int` / `--to int` — Text range (optional)
+- `--from int` / `--to int` — Zero-based start (inclusive) and end (exclusive)
 - `--alignment string` — `START`, `CENTER`, `END`, `JUSTIFIED`
 - `--line-spacing float` — Line spacing percentage (100 = single)
 - `--space-above` / `--space-below float` — Paragraph spacing in points
@@ -344,11 +348,11 @@ gws slides remove-bullets <presentation-id> --table-id <table-id> --row 0 --col 
 
 Choose one target. Use `--object-id` alone for a shape or `--table-id` with both zero-based coordinates `--row` and `--col` for a cell.
 
-Both commands affect every paragraph that overlaps the selected text. Omit both bounds for all text. The zero-based range starts at `--from` (default 0) and ends before `--to` (default end of text).
+Both commands affect every paragraph that overlaps the selected text. The zero-based range starts at `--from` and ends before `--to`. Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
 `add-bullets` defaults to `BULLET_DISC_CIRCLE_SQUARE`. See `gws slides add-bullets --help` for all presets. Slides uses leading tabs to determine each paragraph's nesting level and removes the tabs, which can shift text indexes. Refresh indexes before the next range edit.
 
-`remove-bullets` clears bullets or numbering and adds indentation to keep nested paragraphs visually aligned. When `confirm_sensitive` is on, `remove-bullets` requires `--yes`.
+`remove-bullets` clears bullets or numbering and adds indentation to keep nested paragraphs visually aligned. When `confirm_sensitive` is on, `remove-bullets` asks for approval in a terminal. Without an interactive terminal, get approval first and then pass `--yes`.
 
 ### update-shape — Shape properties
 

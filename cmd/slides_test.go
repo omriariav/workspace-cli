@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"image"
 	"image/color"
 	"image/png"
@@ -15,6 +16,7 @@ import (
 	"sync/atomic"
 	"testing"
 
+	"github.com/spf13/cobra"
 	"google.golang.org/api/option"
 	"google.golang.org/api/slides/v1"
 )
@@ -1796,6 +1798,70 @@ func TestSlidesUpdateTableBorderCommand_Flags(t *testing.T) {
 	}
 }
 
+func TestSlidesStyleRanges(t *testing.T) {
+	isolateConfig(t)
+	for _, style := range []struct {
+		newCmd         func(slidesStyleService) *cobra.Command
+		flags, request string
+	}{
+		{newSlidesUpdateTextStyleCmd, "--bold", `{"updateTextStyle":{"objectId":"obj","style":{"bold":true},"fields":"bold","textRange":%s}}`},
+		{newSlidesUpdateParagraphStyleCmd, "--alignment CENTER", `{"updateParagraphStyle":{"objectId":"obj","style":{"alignment":"CENTER"},"fields":"alignment","textRange":%s}}`},
+	} {
+		for _, tc := range []struct{ name, flags, want, wantErr string }{
+			{"all", "", `{"type":"ALL"}`, ""},
+			{"from", "--from 3", `{"type":"FROM_START_INDEX","startIndex":3}`, ""},
+			{"from zero", "--from 0", `{"type":"FROM_START_INDEX","startIndex":0}`, ""},
+			{"to", "--to 8", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":8}`, ""},
+			{"to zero", "--to 0", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":0}`, ""},
+			{"default end", "--to -1", `{"type":"ALL"}`, ""},
+			{"both", "--from 3 --to 8", `{"type":"FIXED_RANGE","startIndex":3,"endIndex":8}`, ""},
+			{"negative end", "--from 3 --to -2", `{"type":"FROM_START_INDEX","startIndex":3}`, ""},
+			{"reversed", "--from 8 --to 3", "", "--to must be greater than --from"},
+			{"equal", "--from 3 --to 3", "", "--to must be greater than --from"},
+			{"equal zero", "--from 0 --to 0", "", "--to must be greater than --from"},
+			{"negative start", "--from -1", "", "--from must be non-negative"},
+			{"negative start with end", "--from -1 --to 8", "", "--from must be non-negative"},
+		} {
+			t.Run(style.newCmd(nil).Name()+"/"+tc.name, func(t *testing.T) {
+				var calls atomic.Int32
+				server := mockSlidesServer(t, map[string]func(http.ResponseWriter, *http.Request){
+					"/v1/presentations/pres:batchUpdate": func(w http.ResponseWriter, r *http.Request) {
+						calls.Add(1)
+						if r.Method != http.MethodPost {
+							t.Errorf("unexpected method %s", r.Method)
+						}
+						body, _ := io.ReadAll(r.Body)
+						if tc.want != "" {
+							want := fmt.Sprintf(style.request, tc.want)
+							checkSlidesJSON(t, string(body), `{"requests":[`+want+`]}`)
+						}
+						_, _ = io.WriteString(w, `{"presentationId":"pres","replies":[{}]}`)
+					},
+				})
+				defer server.Close()
+				cmd := style.newCmd(func(ctx context.Context) (*slides.Service, error) {
+					if tc.wantErr != "" {
+						t.Error("invalid range reached Slides client creation")
+					}
+					return slides.NewService(ctx, option.WithoutAuthentication(), option.WithEndpoint(server.URL))
+				})
+				cmd.SilenceErrors, cmd.SilenceUsage = true, true
+				cmd.SetArgs(strings.Fields("pres --object-id obj " + style.flags + " " + tc.flags))
+				_, err := captureStdout(t, cmd.Execute)
+				if tc.wantErr != "" {
+					if err == nil || resolveExitError(err, io.Discard) != ExitUsage || !strings.Contains(err.Error(), tc.wantErr) || calls.Load() != 0 {
+						t.Errorf("want usage error %q and no requests, got %v and %d requests", tc.wantErr, err, calls.Load())
+					}
+					return
+				}
+				if err != nil || calls.Load() != 1 {
+					t.Errorf("want one successful request, got %v and %d requests", err, calls.Load())
+				}
+			})
+		}
+	}
+}
+
 func TestSlidesBullets(t *testing.T) {
 	isolateConfig(t)
 	for _, tc := range []struct {
@@ -1832,7 +1898,7 @@ func TestSlidesBullets(t *testing.T) {
 						t.Errorf("unexpected method %s", r.Method)
 					}
 					body, _ := io.ReadAll(r.Body)
-					checkSlidesBulletJSON(t, string(body), `{"requests":[`+tc.request+`]}`)
+					checkSlidesJSON(t, string(body), `{"requests":[`+tc.request+`]}`)
 					if tc.output == "" {
 						w.WriteHeader(http.StatusForbidden)
 						_, _ = io.WriteString(w, `{"error":{"code":403,"message":"access denied"}}`)
@@ -1864,12 +1930,12 @@ func TestSlidesBullets(t *testing.T) {
 			if err != nil || stderr != "" {
 				t.Fatalf("error %v, stderr %q", err, stderr)
 			}
-			checkSlidesBulletJSON(t, out, tc.output)
+			checkSlidesJSON(t, out, tc.output)
 		})
 	}
 }
 
-func checkSlidesBulletJSON(t *testing.T, got, want string) {
+func checkSlidesJSON(t *testing.T, got, want string) {
 	t.Helper()
 	var actual, expected any
 	if json.Unmarshal([]byte(got), &actual) != nil || json.Unmarshal([]byte(want), &expected) != nil || !reflect.DeepEqual(actual, expected) {
