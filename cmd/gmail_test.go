@@ -18,6 +18,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/omriariav/workspace-cli/internal/apierr"
 	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/spf13/cobra"
 	"github.com/spf13/viper"
@@ -3420,8 +3421,8 @@ func TestGmailRetryAfter(t *testing.T) {
 		{"integer overflow", "18446744073709551616", math.MaxInt64},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			if got := gmailRetryAfter(tc.header, now); got != tc.want {
-				t.Errorf("gmailRetryAfter(%q) = %v, want %v", tc.header, got, tc.want)
+			if got, _ := apierr.RetryAfter(tc.header, now); got != tc.want {
+				t.Errorf("RetryAfter(%q) = %v, want %v", tc.header, got, tc.want)
 			}
 		})
 	}
@@ -3561,7 +3562,7 @@ func TestGmailListReadFailure(t *testing.T) {
 		reason string
 		exit   int
 	}{
-		{403, "insufficientPermissions", ExitAuth}, {403, "dailyLimitExceeded", ExitAuth},
+		{403, "insufficientPermissions", ExitAuth}, {403, "dailyLimitExceeded", ExitError},
 		{403, "forbidden", ExitAuth}, {401, "authError", ExitAuth},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
@@ -3668,7 +3669,7 @@ func TestGmailListReadExhaustion(t *testing.T) {
 		reason string
 		exit   int
 	}{
-		{429, "rateLimitExceeded", ExitTransient}, {403, "userRateLimitExceeded", ExitAuth},
+		{429, "rateLimitExceeded", ExitTransient}, {403, "userRateLimitExceeded", ExitTransient},
 	} {
 		t.Run(tc.reason, func(t *testing.T) {
 			steps := []gmailStep{{path: "threads", body: gmailIDs}, {path: "threads/a", body: gmailDetail}}
@@ -3708,7 +3709,7 @@ func TestGmailListReadSharedLimits(t *testing.T) {
 			}
 		}
 		got := gmailListRun(t, steps, "--all")
-		if len(got.waits) != 12 || !strings.Contains(got.out, "incomplete_thread_ids") || resolveExitError(got.err, io.Discard) != ExitAuth || !strings.Contains(got.stderr, "t11") {
+		if len(got.waits) != 12 || !strings.Contains(got.out, "incomplete_thread_ids") || resolveExitError(got.err, io.Discard) != ExitTransient || !strings.Contains(got.stderr, "t11") {
 			t.Fatalf("got %+v", got)
 		}
 		for _, d := range got.waits {
@@ -3728,7 +3729,7 @@ func TestGmailListReadSharedLimits(t *testing.T) {
 	})
 	t.Run("quiet raw failure", func(t *testing.T) {
 		got := gmailListRun(t, []gmailStep{gmailFailure("messages", 429, "limit"), gmailFailure("messages", 403, "dailyLimitExceeded")}, "--quiet", "--raw", "--format", "text")
-		if len(got.waits) != 1 || got.out != "" || got.stderr != "" || resolveExitError(got.err, io.Discard) != ExitAuth {
+		if len(got.waits) != 1 || got.out != "" || got.stderr != "" || resolveExitError(got.err, io.Discard) != ExitError {
 			t.Errorf("got %+v", got)
 		}
 	})

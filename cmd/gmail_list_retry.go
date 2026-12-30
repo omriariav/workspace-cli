@@ -5,14 +5,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand/v2"
-	"net/http"
 	"os"
-	"strconv"
-	"strings"
 	"time"
 
+	"github.com/omriariav/workspace-cli/internal/apierr"
 	"golang.org/x/term"
 	"google.golang.org/api/googleapi"
 )
@@ -52,36 +49,7 @@ func waitForGmailRead(ctx context.Context, delay time.Duration) error {
 }
 
 func retryGmailListError(e *googleapi.Error) bool {
-	switch e.Code {
-	case http.StatusTooManyRequests:
-		return true
-	case http.StatusForbidden:
-		// Never retry a mixed response containing a permanent denial.
-		for _, item := range e.Errors {
-			if item.Reason != "rateLimitExceeded" && item.Reason != "userRateLimitExceeded" {
-				return false
-			}
-		}
-		return len(e.Errors) > 0
-	}
-	return e.Code >= 500 && e.Code < 600
-}
-
-func gmailRetryAfter(header string, now time.Time) time.Duration {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return 0
-	}
-	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-		if seconds > math.MaxInt64/uint64(time.Second) {
-			return math.MaxInt64
-		}
-		return time.Duration(seconds) * time.Second
-	}
-	if when, err := http.ParseTime(header); err == nil {
-		return when.Sub(now)
-	}
-	return 0
+	return apierr.LimitType(e) == apierr.RateLimit || (e.Code >= 500 && e.Code < 600)
 }
 
 func (r *gmailListReads) exhausted() bool {
@@ -101,7 +69,7 @@ func gmailListRead[T any](r *gmailListReads, do func(...googleapi.CallOption) (*
 			return result, err
 		}
 		remaining := maxGmailListWait - r.waited
-		after := gmailRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
+		after, _ := apierr.RetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
 		if r.exhausted() || after > remaining {
 			return nil, err
 		}

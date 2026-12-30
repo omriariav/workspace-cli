@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"time"
 )
 
 // JSONPrinter outputs data as indented JSON.
@@ -33,9 +34,7 @@ func (p *JSONPrinter) Print(data interface{}) error {
 func (p *JSONPrinter) PrintError(err error) error {
 	enc := json.NewEncoder(p.errW)
 	enc.SetIndent("", "  ")
-	encErr := enc.Encode(map[string]interface{}{
-		"error": err.Error(),
-	})
+	encErr := enc.Encode(describeError(err, time.Now()))
 	printed := &AlreadyPrintedError{Err: err}
 	if encErr != nil {
 		return errors.Join(printed, encErr)

@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"math"
 	"math/rand/v2"
 	"net/http"
 	"os"
@@ -17,6 +16,7 @@ import (
 	"time"
 	"unicode"
 
+	"github.com/omriariav/workspace-cli/internal/apierr"
 	"github.com/spf13/cobra"
 	"golang.org/x/term"
 	"google.golang.org/api/googleapi"
@@ -59,25 +59,6 @@ func newValidationReads(wait validationWait) *validationReads {
 	return reads
 }
 
-func validationRetryAfter(header string, now time.Time) time.Duration {
-	header = strings.TrimSpace(header)
-	if header == "" {
-		return 0
-	}
-	// An overflowing delay still exceeds the budget. Never wrap it to a
-	// shorter duration or round it down to the available wait.
-	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
-		if seconds > math.MaxInt64/uint64(time.Second) {
-			return math.MaxInt64
-		}
-		return time.Duration(seconds) * time.Second
-	}
-	if when, err := http.ParseTime(header); err == nil {
-		return when.Sub(now)
-	}
-	return 0
-}
-
 func (r *validationReads) get(ctx context.Context, call *sheets.SpreadsheetsGetCall) (*sheets.Spreadsheet, error) {
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
@@ -93,7 +74,7 @@ func (r *validationReads) get(ctx context.Context, call *sheets.SpreadsheetsGetC
 		}
 		// Only local backoff can be shortened. Retry-After is a minimum.
 		remaining := maxValidationWait - r.waited
-		after := validationRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
+		after, _ := apierr.RetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
 		if after > remaining {
 			return nil, err
 		}

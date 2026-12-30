@@ -8,6 +8,7 @@ import (
 	"sort"
 	"strings"
 	"text/tabwriter"
+	"time"
 )
 
 // TextPrinter outputs data as human-readable text.
@@ -47,7 +48,15 @@ func (p *TextPrinter) Print(data interface{}) error {
 // original error wrapped in AlreadyPrintedError. Write errors are joined
 // onto the returned chain.
 func (p *TextPrinter) PrintError(err error) error {
-	_, writeErr := fmt.Fprintf(p.errW, "Error: %s\n", err.Error())
+	out := describeError(err, time.Now())
+	message := "Error: " + out.Error + "\n"
+	if out.ErrorType != "" {
+		message += "error_type: " + out.ErrorType + "\n"
+	}
+	if out.RetryAfterSeconds != nil {
+		message += fmt.Sprintf("retry_after_seconds: %d\n", *out.RetryAfterSeconds)
+	}
+	_, writeErr := io.WriteString(p.errW, message)
 	printed := &AlreadyPrintedError{Err: err}
 	if writeErr != nil {
 		return errors.Join(printed, writeErr)
