@@ -3976,6 +3976,9 @@ func TestChatRecent_CommandPathFiltersSortsAndCaps(t *testing.T) {
 
 	cmd := newChatRecentCmd()
 	cmd.SetArgs([]string{"--since", "2h", "--max", "2"})
+	// Execute runs the global initConfig hook, even for this local command.
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("GWS_FORMAT", "")
 	isolateConfig(t)
 	runErr := cmd.Execute()
 	if closeErr := writer.Close(); closeErr != nil {

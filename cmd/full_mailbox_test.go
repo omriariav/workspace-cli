@@ -22,14 +22,12 @@ func stubMailboxLogin(t *testing.T, consent func([]string) []string) {
 	t.Helper()
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	isolateConfig(t)
 	viper.Set("client_id", "id")
 	viper.Set("client_secret", "secret")
 	oldLogin, oldInfo := oauthLogin, getUserInfo
 	t.Cleanup(func() {
 		oauthLogin, getUserInfo = oldLogin, oldInfo
-		viper.Set("client_id", nil)
-		viper.Set("client_secret", nil)
-		viper.Set("services", nil)
 	})
 	getUserInfo = func(*oauth2.Token) (*oauth2api.Userinfo, error) {
 		return &oauth2api.Userinfo{Id: "acct"}, nil

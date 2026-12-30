@@ -52,7 +52,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.44.0** - Agent-safety release: least-privilege login (`auth login --readonly` / `--add`), external access tokens (`GWS_ACCESS_TOKEN`), `--schema` / `--show-scopes` introspection, an opt-in confirmation gate for sensitive commands (`GWS_CONFIRM_SENSITIVE`, `--yes`), `calendar suggest-time`, and OS-held locking for login state and token refresh.
+**v1.45.0** - Opt-in full Gmail mailbox access, more accurate read-only reports and clearer guidance for Gmail searches and Workspace Events subscriptions.
 
 ## Roadmap
 
