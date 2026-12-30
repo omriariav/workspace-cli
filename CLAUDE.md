@@ -35,6 +35,8 @@
 | `hooks` | status, enable, configure, disable, test |
 | `version` | Show version info |
 
+For Slides `add-bullets` and `remove-bullets`, target a shape with `--object-id` or a table cell with `--table-id`, `--row` and `--col`, as in `add-text`.
+
 ## Building & Running
 
 ```bash

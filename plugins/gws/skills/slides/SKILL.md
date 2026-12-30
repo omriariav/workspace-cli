@@ -339,14 +339,16 @@ gws slides update-paragraph-style <presentation-id> --object-id <id> [flags]
 ```bash
 gws slides add-bullets <presentation-id> --object-id <shape-id>
 gws slides add-bullets <presentation-id> --object-id <shape-id> --from 8 --preset NUMBERED_DIGIT_NESTED
-gws slides remove-bullets <presentation-id> --object-id <table-id> --row 0 --col 1 --from 0 --to 12
+gws slides remove-bullets <presentation-id> --table-id <table-id> --row 0 --col 1 --from 0 --to 12
 ```
 
-Both commands affect every paragraph that overlaps the selected text. Omit both bounds for all text. The zero-based range starts at `--from` (default 0) and ends before `--to` (default end of text). For one table cell, pass the table ID as `--object-id` and supply both zero-based coordinates.
+Choose one target. Use `--object-id` alone for a shape or `--table-id` with both zero-based coordinates `--row` and `--col` for a cell.
+
+Both commands affect every paragraph that overlaps the selected text. Omit both bounds for all text. The zero-based range starts at `--from` (default 0) and ends before `--to` (default end of text).
 
 `add-bullets` defaults to `BULLET_DISC_CIRCLE_SQUARE`. See `gws slides add-bullets --help` for all presets. Slides uses leading tabs to determine each paragraph's nesting level and removes the tabs, which can shift text indexes. Refresh indexes before the next range edit.
 
-`remove-bullets` clears bullets or numbering and adds indentation to keep nested paragraphs visually aligned.
+`remove-bullets` clears bullets or numbering and adds indentation to keep nested paragraphs visually aligned. When `confirm_sensitive` is on, `remove-bullets` requires `--yes`.
 
 ### update-shape — Shape properties
 

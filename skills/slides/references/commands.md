@@ -429,12 +429,14 @@ Usage: gws slides update-paragraph-style <presentation-id> [flags]
 Adds native bullets or numbering to every paragraph overlapping the selected range. Slides counts leading tabs to set nesting, then removes them. This can shift text indexes. A matching list immediately before the selection continues into the new paragraphs.
 
 ```
-Usage: gws slides add-bullets <presentation-id> --object-id <id> [flags]
+Usage: gws slides add-bullets <presentation-id> --object-id <shape-id> [flags]
+       gws slides add-bullets <presentation-id> --table-id <table-id> --row N --col N [flags]
 ```
 
 | Flag | Type | Default | Required | Description |
 |------|------|---------|----------|-------------|
-| `--object-id` | string | | Yes | Shape ID or table ID |
+| `--object-id` | string | | For shapes | Shape ID. Cannot be combined with table flags. |
+| `--table-id` | string | | For cells | Table ID. Requires both `--row` and `--col`. |
 | `--from` | int | 0 | No | First text index, inclusive |
 | `--to` | int | End of text | No | Exclusive end index, greater than the start |
 | `--row`, `--col` | int | | For tables | Zero-based cell coordinates, supplied together |
@@ -455,17 +457,19 @@ Usage: gws slides add-bullets <presentation-id> --object-id <id> [flags]
 Removes bullets or numbering from every paragraph overlapping the selected range. Slides adds indentation to preserve the visual nesting of each paragraph.
 
 ```
-Usage: gws slides remove-bullets <presentation-id> --object-id <id> [flags]
+Usage: gws slides remove-bullets <presentation-id> --object-id <shape-id> [flags]
+       gws slides remove-bullets <presentation-id> --table-id <table-id> --row N --col N [flags]
 ```
 
 | Flag | Type | Default | Required | Description |
 |------|------|---------|----------|-------------|
-| `--object-id` | string | | Yes | Shape ID or table ID |
+| `--object-id` | string | | For shapes | Shape ID. Cannot be combined with table flags. |
+| `--table-id` | string | | For cells | Table ID. Requires both `--row` and `--col`. |
 | `--from` | int | 0 | No | First text index, inclusive |
 | `--to` | int | End of text | No | Exclusive end index, greater than the start |
 | `--row`, `--col` | int | | For tables | Zero-based cell coordinates, supplied together |
 
-For both list commands, text indexes are zero-based Unicode code units. Omit both bounds for all text, or use `--from` alone for the rest of the text.
+Both commands return `object_id` for a shape or `table_id`, `row` and `col` for a cell. Text indexes are zero-based Unicode code units. Omit both bounds for all text, or use `--from` alone for the rest of the text.
 
 ---
 

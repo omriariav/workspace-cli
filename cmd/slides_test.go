@@ -1802,25 +1802,25 @@ func TestSlidesBullets(t *testing.T) {
 		name, command, flags string
 		request, output      string
 	}{
-		{"add all", "add-bullets", "",
+		{"add all", "add-bullets", "--object-id obj",
 			`{"createParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"},"bulletPreset":"BULLET_DISC_CIRCLE_SQUARE"}}`,
 			`{"status":"updated","presentation_id":"pres","object_id":"obj","bullet_preset":"BULLET_DISC_CIRCLE_SQUARE"}`},
-		{"number range", "add-bullets", "--from 2 --to 8 --preset NUMBERED_DIGIT_ALPHA_ROMAN",
+		{"number range", "add-bullets", "--object-id obj --from 2 --to 8 --preset NUMBERED_DIGIT_ALPHA_ROMAN",
 			`{"createParagraphBullets":{"objectId":"obj","textRange":{"type":"FIXED_RANGE","startIndex":2,"endIndex":8},"bulletPreset":"NUMBERED_DIGIT_ALPHA_ROMAN"}}`,
 			`{"status":"updated","presentation_id":"pres","object_id":"obj","bullet_preset":"NUMBERED_DIGIT_ALPHA_ROMAN"}`},
-		{"first cell to end", "add-bullets", "--row 0 --col 0 --from 3 --preset BULLET_CHECKBOX",
-			`{"createParagraphBullets":{"objectId":"obj","cellLocation":{"rowIndex":0,"columnIndex":0},"textRange":{"type":"FROM_START_INDEX","startIndex":3},"bulletPreset":"BULLET_CHECKBOX"}}`,
-			`{"status":"updated","presentation_id":"pres","object_id":"obj","row":0,"col":0,"bullet_preset":"BULLET_CHECKBOX"}`},
-		{"remove all", "remove-bullets", "",
+		{"first cell to end", "add-bullets", "--table-id tbl --row 0 --col 0 --from 3 --preset BULLET_CHECKBOX",
+			`{"createParagraphBullets":{"objectId":"tbl","cellLocation":{"rowIndex":0,"columnIndex":0},"textRange":{"type":"FROM_START_INDEX","startIndex":3},"bulletPreset":"BULLET_CHECKBOX"}}`,
+			`{"status":"updated","presentation_id":"pres","table_id":"tbl","row":0,"col":0,"bullet_preset":"BULLET_CHECKBOX"}`},
+		{"remove all", "remove-bullets", "--object-id obj",
 			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"}}}`,
 			`{"status":"updated","presentation_id":"pres","object_id":"obj"}`},
-		{"remove cell prefix", "remove-bullets", "--row 2 --col 1 --to 7",
-			`{"deleteParagraphBullets":{"objectId":"obj","cellLocation":{"rowIndex":2,"columnIndex":1},"textRange":{"type":"FIXED_RANGE","startIndex":0,"endIndex":7}}}`,
-			`{"status":"updated","presentation_id":"pres","object_id":"obj","row":2,"col":1}`},
-		{"remove to end", "remove-bullets", "--from 6",
+		{"remove cell prefix", "remove-bullets", "--table-id tbl --row 2 --col 1 --to 7",
+			`{"deleteParagraphBullets":{"objectId":"tbl","cellLocation":{"rowIndex":2,"columnIndex":1},"textRange":{"type":"FIXED_RANGE","startIndex":0,"endIndex":7}}}`,
+			`{"status":"updated","presentation_id":"pres","table_id":"tbl","row":2,"col":1}`},
+		{"remove to end", "remove-bullets", "--object-id obj --from 6",
 			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"FROM_START_INDEX","startIndex":6}}}`,
 			`{"status":"updated","presentation_id":"pres","object_id":"obj"}`},
-		{"API error", "remove-bullets", "",
+		{"API error", "remove-bullets", "--object-id obj",
 			`{"deleteParagraphBullets":{"objectId":"obj","textRange":{"type":"ALL"}}}`, ""},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
@@ -1846,7 +1846,7 @@ func TestSlidesBullets(t *testing.T) {
 				return slides.NewService(ctx, option.WithoutAuthentication(), option.WithEndpoint(server.URL))
 			})
 			cmd.SilenceErrors, cmd.SilenceUsage = true, true
-			cmd.SetArgs(append([]string{"pres", "--object-id", "obj"}, strings.Fields(tc.flags)...))
+			cmd.SetArgs(append([]string{"pres"}, strings.Fields(tc.flags)...))
 			var out string
 			var err error
 			stderr := captureStderrStr(t, func() {
@@ -1885,12 +1885,20 @@ func TestSlidesBulletsUsage(t *testing.T) {
 			{"pres", "--object-id", "obj", "--preset="},
 			{"pres", "--object-id", "obj", "--from", "-1"},
 			{"pres", "--object-id", "obj", "--to", "-1"},
+			{"pres", "--object-id", "obj", "--to", "0"},
 			{"pres", "--object-id", "obj", "--from", "3", "--to", "2"},
 			{"pres", "--object-id", "obj", "--from", "3", "--to", "3"},
 			{"pres", "--object-id", "obj", "--row", "0"},
 			{"pres", "--object-id", "obj", "--col", "0"},
-			{"pres", "--object-id", "obj", "--row", "-1", "--col", "0"},
-			{"pres", "--object-id", "obj", "--row", "0", "--col", "-1"},
+			{"pres", "--object-id", "obj", "--row", "0", "--col", "0"},
+			{"pres", "--object-id", "obj", "--table-id", "tbl", "--row", "0", "--col", "0"},
+			{"pres", "--object-id=", "--table-id", "tbl", "--row", "0", "--col", "0"},
+			{"pres", "--table-id", " ", "--row", "0", "--col", "0"},
+			{"pres", "--table-id", "tbl"},
+			{"pres", "--table-id", "tbl", "--row", "0"},
+			{"pres", "--table-id", "tbl", "--col", "0"},
+			{"pres", "--table-id", "tbl", "--row", "-1", "--col", "0"},
+			{"pres", "--table-id", "tbl", "--row", "0", "--col", "-1"},
 		} {
 			t.Run(command+"/"+strings.Join(args, " "), func(t *testing.T) {
 				cmd := newSlidesBulletsCmd(command, func(context.Context) (*slides.Service, error) {

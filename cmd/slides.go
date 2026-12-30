@@ -266,13 +266,14 @@ Slides adds indentation to preserve the visual nesting of each paragraph.`
 
 Text indexes count Unicode code units. Omit both bounds for all text.
 Use --from alone to continue to the end or --to alone to start at zero.
-For a table cell, pass the table's --object-id with both --row and --col.`
-	cmd.Flags().String("object-id", "", "Shape or table ID (required)")
-	cmd.MarkFlagRequired("object-id")
+Choose exactly one target. Use --object-id for a shape or --table-id with
+both --row and --col for a table cell.`
+	cmd.Flags().String("object-id", "", "Shape ID (mutually exclusive with --table-id)")
+	cmd.Flags().String("table-id", "", "Table ID (requires --row and --col)")
 	cmd.Flags().Int64("from", 0, "Start text index (zero-based, inclusive)")
 	cmd.Flags().Int64("to", 0, "End text index (exclusive, defaults to end of text)")
-	cmd.Flags().Int64("row", 0, "Table cell row (zero-based, requires --col)")
-	cmd.Flags().Int64("col", 0, "Table cell column (zero-based, requires --row)")
+	cmd.Flags().Int64("row", -1, "Table cell row (zero-based, required with --table-id)")
+	cmd.Flags().Int64("col", -1, "Table cell column (zero-based, required with --table-id)")
 	return cmd
 }
 
@@ -2723,8 +2724,15 @@ func newSlidesService(ctx context.Context) (*slides.Service, error) {
 func runSlidesBullets(cmd *cobra.Command, presentationID string, service func(context.Context) (*slides.Service, error)) error {
 	flags := cmd.Flags()
 	objectID, _ := flags.GetString("object-id")
-	if strings.TrimSpace(presentationID) == "" || strings.TrimSpace(objectID) == "" {
-		return usageErrorf("presentation ID and --object-id must not be empty")
+	tableID, _ := flags.GetString("table-id")
+	if strings.TrimSpace(presentationID) == "" {
+		return usageErrorf("presentation ID must not be empty")
+	}
+	if flags.Changed("object-id") && flags.Changed("table-id") {
+		return usageErrorf("--object-id and --table-id are mutually exclusive")
+	}
+	if strings.TrimSpace(objectID) == "" && strings.TrimSpace(tableID) == "" {
+		return usageErrorf("must specify --object-id or --table-id")
 	}
 	from, _ := flags.GetInt64("from")
 	to, _ := flags.GetInt64("to")
@@ -2741,19 +2749,26 @@ func runSlidesBullets(cmd *cobra.Command, presentationID string, service func(co
 		textRange = &slides.Range{Type: "FROM_START_INDEX", StartIndex: &from}
 	}
 
-	result := map[string]any{"status": "updated", "presentation_id": presentationID, "object_id": objectID}
+	result := map[string]any{"status": "updated", "presentation_id": presentationID}
 	var cell *slides.TableCellLocation
-	if flags.Changed("row") != flags.Changed("col") {
-		return usageErrorf("--row and --col must be provided together")
-	}
-	if flags.Changed("row") {
+	if tableID != "" {
 		row, _ := flags.GetInt64("row")
 		col, _ := flags.GetInt64("col")
-		if row < 0 || col < 0 {
-			return usageErrorf("--row and --col must be non-negative")
+		if row < 0 {
+			return usageErrorf("--row is required when using --table-id (valid values: 0 or greater)")
 		}
+		if col < 0 {
+			return usageErrorf("--col is required when using --table-id (valid values: 0 or greater)")
+		}
+		objectID = tableID
 		cell = &slides.TableCellLocation{RowIndex: row, ColumnIndex: col, ForceSendFields: []string{"RowIndex", "ColumnIndex"}}
+		result["table_id"] = tableID
 		result["row"], result["col"] = row, col
+	} else {
+		if flags.Changed("row") || flags.Changed("col") {
+			return usageErrorf("--row and --col require --table-id")
+		}
+		result["object_id"] = objectID
 	}
 
 	req := &slides.Request{}
