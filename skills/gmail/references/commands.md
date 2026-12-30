@@ -37,7 +37,11 @@ Usage: gws gmail list [flags]
 
 ### Output Fields (JSON)
 
-The default output shows one result per thread.
+The default output shows one result per thread. If a thread disappears between listing and reading it (HTTP 404), its ID appears in `not_found_thread_ids`. A 404 on an individual lookup does not cause failure. `count` includes only returned threads.
+
+Check the exit code before using results, including with `--all`. For other unresolved thread lookups, `status` is `incomplete`, `threads` and `count` cover the successful reads, and `incomplete_thread_ids` and `incomplete_count` cover failed or unattempted lookups. The command exits nonzero and reports the first failure on stderr. Access errors stop further reads immediately. An initial access denial or a failed listing page returns an error without a list.
+
+All pages and lookups share up to 12 retries and three minutes of waiting. This covers HTTP 429, Gmail's `rateLimitExceeded` and `userRateLimitExceeded` 403 responses, and HTTP 5xx. Permission errors and daily quota 403s fail immediately. The first unresolved HTTP error determines the exit code (3 for 401/403, 4 for 429/5xx). `--raw` keeps the Gmail message response shape.
 
 - `thread_id` — Thread ID (use with `gws gmail thread`)
 - `message_id` — ID of the latest message. If an earlier message matched `--query`,
@@ -286,11 +290,11 @@ Archives all messages in a Gmail thread by removing the INBOX label and marking 
 Usage: gws gmail archive-thread <thread-id>
 ```
 
-No additional flags. Use the `thread_id` from `gws gmail list` output. More efficient than archiving individual messages for multi-message threads.
+No additional flags. Use the `thread_id` from `gws gmail list` output. The command attempts each message update once. Check the exit code and the `archived`, `failed` and `total` counts, even on failure. If any update fails, the command exits nonzero and reports the first error on stderr. The status is `partial` for a mix of successes and failures, or `failed` if every update failed. Successful updates remain in effect.
 
 ### Output Fields (JSON)
 
-- `status` — Always `"archived"`
+- `status` — `"archived"`, `"partial"` or `"failed"`
 - `thread_id` — Thread ID
 - `archived` — Number of messages successfully archived
 - `failed` — Number of messages that failed to archive
