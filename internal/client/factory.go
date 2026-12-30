@@ -21,10 +21,12 @@ import (
 	"google.golang.org/api/gmail/v1"
 	"google.golang.org/api/keep/v1"
 	"google.golang.org/api/option"
+	"google.golang.org/api/option/internaloption"
 	"google.golang.org/api/people/v1"
 	"google.golang.org/api/sheets/v4"
 	"google.golang.org/api/slides/v1"
 	"google.golang.org/api/tasks/v1"
+	htransport "google.golang.org/api/transport/http"
 	workspaceevents "google.golang.org/api/workspaceevents/v1"
 )
 
@@ -259,6 +261,22 @@ func canonicalService(s string) string {
 	return s
 }
 
+// newService preserves the generated client's normal setup when unlimited.
+// WithHTTPClient overrides WithTokenSource, so build the signed transport
+// first using the same Google auth stack as the generated services. Pace
+// each HTTP attempt before it fetches a token, so a long queue cannot age it.
+func newService[S any](ctx context.Context, ts oauth2.TokenSource, build func(context.Context, ...option.ClientOption) (*S, error)) (*S, error) {
+	authOpt := option.WithTokenSource(ts)
+	if processLimit.Load() == nil {
+		return build(ctx, authOpt)
+	}
+	c, _, err := htransport.NewClient(ctx, authOpt, internaloption.EnableNewAuthLibrary())
+	if err != nil {
+		return nil, err
+	}
+	return build(ctx, option.WithHTTPClient(APIClient(c)))
+}
+
 // Gmail returns the Gmail service client.
 func (f *Factory) Gmail() (*gmail.Service, error) {
 	f.mu.Lock()
@@ -273,7 +291,7 @@ func (f *Factory) Gmail() (*gmail.Service, error) {
 		return f.gmail, nil
 	}
 
-	svc, err := gmail.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, gmail.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Gmail client: %w", err)
 	}
@@ -296,7 +314,7 @@ func (f *Factory) Calendar() (*calendar.Service, error) {
 		return f.calendar, nil
 	}
 
-	svc, err := calendar.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, calendar.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Calendar client: %w", err)
 	}
@@ -319,7 +337,7 @@ func (f *Factory) Drive() (*drive.Service, error) {
 		return f.drive, nil
 	}
 
-	svc, err := drive.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, drive.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Drive client: %w", err)
 	}
@@ -342,7 +360,7 @@ func (f *Factory) Docs() (*docs.Service, error) {
 		return f.docs, nil
 	}
 
-	svc, err := docs.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, docs.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Docs client: %w", err)
 	}
@@ -365,7 +383,7 @@ func (f *Factory) Sheets() (*sheets.Service, error) {
 		return f.sheets, nil
 	}
 
-	svc, err := sheets.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, sheets.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Sheets client: %w", err)
 	}
@@ -388,7 +406,7 @@ func (f *Factory) Slides() (*slides.Service, error) {
 		return f.slides, nil
 	}
 
-	svc, err := slides.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, slides.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Slides client: %w", err)
 	}
@@ -411,7 +429,7 @@ func (f *Factory) Tasks() (*tasks.Service, error) {
 		return f.tasks, nil
 	}
 
-	svc, err := tasks.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, tasks.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Tasks client: %w", err)
 	}
@@ -434,7 +452,7 @@ func (f *Factory) Chat() (*chat.Service, error) {
 		return f.chat, nil
 	}
 
-	svc, err := chat.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, chat.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Chat client: %w", err)
 	}
@@ -457,7 +475,7 @@ func (f *Factory) Forms() (*forms.Service, error) {
 		return f.forms, nil
 	}
 
-	svc, err := forms.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, forms.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Forms client: %w", err)
 	}
@@ -480,7 +498,7 @@ func (f *Factory) Admin() (*admin.Service, error) {
 		return f.admin, nil
 	}
 
-	svc, err := admin.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, admin.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Admin Directory client: %w", err)
 	}
@@ -503,7 +521,7 @@ func (f *Factory) Keep() (*keep.Service, error) {
 		return f.keep, nil
 	}
 
-	svc, err := keep.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, keep.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Keep client: %w", err)
 	}
@@ -526,7 +544,7 @@ func (f *Factory) DriveActivity() (*driveactivity.Service, error) {
 		return f.driveActivity, nil
 	}
 
-	svc, err := driveactivity.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, driveactivity.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Drive Activity client: %w", err)
 	}
@@ -569,7 +587,7 @@ func (f *Factory) peopleLocked() (*people.Service, error) {
 	if f.people != nil {
 		return f.people, nil
 	}
-	svc, err := people.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, people.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create People client: %w", err)
 	}
@@ -591,7 +609,7 @@ func (f *Factory) WorkspaceEvents(scopes []string) (*workspaceevents.Service, er
 		if err != nil {
 			return nil, err
 		}
-		svc, err := workspaceevents.NewService(f.ctx, option.WithTokenSource(ts))
+		svc, err := newService(f.ctx, ts, workspaceevents.NewService)
 		if err != nil {
 			return nil, fmt.Errorf("failed to create Workspace Events client: %w", err)
 		}
@@ -600,7 +618,7 @@ func (f *Factory) WorkspaceEvents(scopes []string) (*workspaceevents.Service, er
 
 	f.checkServiceScopes("events")
 
-	svc, err := workspaceevents.NewService(f.ctx, option.WithTokenSource(f.tokenSource))
+	svc, err := newService(f.ctx, f.tokenSource, workspaceevents.NewService)
 	if err != nil {
 		return nil, fmt.Errorf("failed to create Workspace Events client: %w", err)
 	}

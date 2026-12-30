@@ -99,7 +99,9 @@ The default output shows one result per thread. If a thread disappears between l
 
 Check the exit code before using results, including with `--all`. For other unresolved thread lookups, `status` is `incomplete`, `threads` and `count` cover the successful reads, and `incomplete_thread_ids` and `incomplete_count` cover failed or unattempted lookups. The command exits nonzero and reports the first failure on stderr. Access errors stop further reads immediately. An initial access denial or a failed listing page returns an error without a list.
 
-All pages and lookups share up to 12 retries and three minutes of waiting. This covers HTTP 429, Gmail's `rateLimitExceeded` and `userRateLimitExceeded` 403 responses, and HTTP 5xx. Permission errors and daily quota 403s fail immediately. `--raw` keeps the Gmail message response shape.
+Use the global `--rate-limit N/s` or `--rate-limit N/m` flag to space requests per second or minute. The first request starts immediately. Every page, lookup and retry counts. Separate `gws` processes do not share a limit. By default, requests run without extra spacing.
+
+All pages and lookups share up to 12 retries and three minutes of retry delays. Time spent waiting for `--rate-limit` does not use this budget. The CLI retries HTTP 429, Gmail's `rateLimitExceeded` and `userRateLimitExceeded` 403 responses, and HTTP 5xx. Permission errors and daily quota 403s fail immediately. `--raw` keeps the Gmail message response shape.
 
 The first unresolved HTTP error determines the exit code. HTTP 429 and 403 responses with only the two rate-limit reasons above give exit 4 and `error_type: rate_limit`. A 403 reporting only exhausted quota or daily limits gives exit 1 and `error_type: quota_exceeded`. Check the quota or wait for a reset. Other 403s and 401s give exit 3. Server errors (5xx) give exit 4. For limits and 5xx errors, stderr includes `retry_after_seconds` only when Google supplies a usable `Retry-After` header.
 
@@ -121,7 +123,7 @@ gws gmail list --query "is:unread"
 gws gmail list --query "from:boss@company.com subject:urgent"
 gws gmail list --query "after:2024/01/01 has:attachment"
 gws gmail list --include-labels
-gws gmail list --query "label:work" --all
+gws gmail list --query "label:work" --all --rate-limit 5/s
 ```
 
 ### thread — Read a full thread
