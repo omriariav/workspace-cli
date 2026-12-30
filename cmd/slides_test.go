@@ -1807,16 +1807,20 @@ func TestSlidesStyleRanges(t *testing.T) {
 		{newSlidesUpdateTextStyleCmd, "--bold", `{"updateTextStyle":{"objectId":"obj","style":{"bold":true},"fields":"bold","textRange":%s}}`},
 		{newSlidesUpdateParagraphStyleCmd, "--alignment CENTER", `{"updateParagraphStyle":{"objectId":"obj","style":{"alignment":"CENTER"},"fields":"alignment","textRange":%s}}`},
 	} {
-		for _, tc := range []struct{ name, flags, want string }{
-			{"all", "", `{"type":"ALL"}`},
-			{"from", "--from 3", `{"type":"FROM_START_INDEX","startIndex":3}`},
-			{"from zero", "--from 0", `{"type":"FROM_START_INDEX","startIndex":0}`},
-			{"to", "--to 8", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":8}`},
-			{"to zero", "--to 0", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":0}`},
-			{"default end", "--to -1", `{"type":"ALL"}`},
-			{"both", "--from 3 --to 8", `{"type":"FIXED_RANGE","startIndex":3,"endIndex":8}`},
-			{"negative start", "--from -1", ""},
-			{"negative start with end", "--from -1 --to 8", ""},
+		for _, tc := range []struct{ name, flags, want, wantErr string }{
+			{"all", "", `{"type":"ALL"}`, ""},
+			{"from", "--from 3", `{"type":"FROM_START_INDEX","startIndex":3}`, ""},
+			{"from zero", "--from 0", `{"type":"FROM_START_INDEX","startIndex":0}`, ""},
+			{"to", "--to 8", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":8}`, ""},
+			{"to zero", "--to 0", `{"type":"FIXED_RANGE","startIndex":0,"endIndex":0}`, ""},
+			{"default end", "--to -1", `{"type":"ALL"}`, ""},
+			{"both", "--from 3 --to 8", `{"type":"FIXED_RANGE","startIndex":3,"endIndex":8}`, ""},
+			{"negative end", "--from 3 --to -2", `{"type":"FROM_START_INDEX","startIndex":3}`, ""},
+			{"reversed", "--from 8 --to 3", "", "--to must be greater than --from"},
+			{"equal", "--from 3 --to 3", "", "--to must be greater than --from"},
+			{"equal zero", "--from 0 --to 0", "", "--to must be greater than --from"},
+			{"negative start", "--from -1", "", "--from must be non-negative"},
+			{"negative start with end", "--from -1 --to 8", "", "--from must be non-negative"},
 		} {
 			t.Run(style.newCmd(nil).Name()+"/"+tc.name, func(t *testing.T) {
 				var calls atomic.Int32
@@ -1836,17 +1840,17 @@ func TestSlidesStyleRanges(t *testing.T) {
 				})
 				defer server.Close()
 				cmd := style.newCmd(func(ctx context.Context) (*slides.Service, error) {
-					if tc.want == "" {
-						t.Error("invalid start reached Slides client creation")
+					if tc.wantErr != "" {
+						t.Error("invalid range reached Slides client creation")
 					}
 					return slides.NewService(ctx, option.WithoutAuthentication(), option.WithEndpoint(server.URL))
 				})
 				cmd.SilenceErrors, cmd.SilenceUsage = true, true
 				cmd.SetArgs(strings.Fields("pres --object-id obj " + style.flags + " " + tc.flags))
 				_, err := captureStdout(t, cmd.Execute)
-				if tc.want == "" {
-					if err == nil || resolveExitError(err, io.Discard) != ExitUsage || !strings.Contains(err.Error(), "--from") || calls.Load() != 0 {
-						t.Errorf("want --from usage error and no requests, got %v and %d requests", err, calls.Load())
+				if tc.wantErr != "" {
+					if err == nil || resolveExitError(err, io.Discard) != ExitUsage || !strings.Contains(err.Error(), tc.wantErr) || calls.Load() != 0 {
+						t.Errorf("want usage error %q and no requests, got %v and %d requests", tc.wantErr, err, calls.Load())
 					}
 					return
 				}

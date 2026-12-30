@@ -2094,6 +2094,10 @@ func slidesStyleRange(cmd *cobra.Command) (*slides.Range, error) {
 	start, end := int64(from), int64(to)
 	// Style commands use a negative end index for the end of the text.
 	if to >= 0 {
+		// Preserve the existing --to-only request, including --to 0.
+		if flags.Changed("from") && to <= from {
+			return nil, usageErrorf("--to must be greater than --from")
+		}
 		return &slides.Range{Type: "FIXED_RANGE", StartIndex: &start, EndIndex: &end}, nil
 	}
 	if flags.Changed("from") {
