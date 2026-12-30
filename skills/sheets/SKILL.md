@@ -1,7 +1,7 @@
 ---
 name: gws-sheets
 version: 1.45.0
-description: "Google Sheets CLI operations via gws. Use when users need to read, write, or manage Google Sheets spreadsheets including cell values, rows, columns, sheets, sorting, merging, formatting, and find-replace. Triggers: sheets, spreadsheet, google sheets, cells, rows, columns, formulas, formatting."
+description: "Google Sheets CLI operations via gws. Use when users need to read, write, or manage Google Sheets spreadsheets including cell values, rows, columns, sheets, sorting, merging, formatting, data validation, dropdowns, and find-replace. Triggers: sheets, spreadsheet, google sheets, cells, rows, columns, formulas, formatting."
 metadata:
   short-description: Google Sheets CLI operations
   compatibility: claude-code, codex-cli
@@ -9,7 +9,7 @@ metadata:
 
 # Google Sheets (gws sheets)
 
-`gws sheets` provides CLI access to Google Sheets with structured JSON output. This skill has 38 commands covering full spreadsheet management including batch operations, named ranges, filters, charts, and conditional formatting.
+`gws sheets` provides CLI access to Google Sheets with structured JSON output. This skill has 41 commands covering full spreadsheet management including batch operations, named ranges, filters, charts, conditional formatting, and data validation.
 
 > **Disclaimer:** `gws` is not the official Google CLI. This is an independent, open-source project not endorsed by or affiliated with Google.
 
@@ -110,6 +110,14 @@ For initial setup, see the `gws-auth` skill.
 | Add a rule | `gws sheets add-conditional-format <id> "A1:D10" --rule ">" --value "100" --bg-color "#FFFF00"` |
 | List rules | `gws sheets list-conditional-formats <id> --sheet "Sheet1"` |
 | Delete a rule | `gws sheets delete-conditional-format <id> --sheet "Sheet1" --index 0` |
+
+### Data Validation
+
+| Task | Command |
+|------|---------|
+| Add a dropdown | `gws sheets add-validation <id> 'Plan!F2:F103' --rule one-of-list --values 'To Do,Done'` |
+| List rules by range | `gws sheets list-validations <id> --sheet Plan` |
+| Clear validation | `gws sheets delete-validation <id> 'Plan!F2:F103'` |
 
 ## Detailed Usage
 
@@ -426,6 +434,39 @@ gws sheets delete-conditional-format <spreadsheet-id> --sheet <name> --index <n>
 **Flags:**
 - `--sheet string` — Sheet name (required)
 - `--index int` — 0-based index of the rule to delete (required). Get indices from `list-conditional-formats`.
+
+### add-validation — Set or replace a rule
+
+```bash
+gws sheets add-validation <spreadsheet-id> <range> --rule <type> [flags]
+```
+
+Use a single cell or a bounded A1 range such as `Plan!F2:F103`. Without a sheet name the target is on the first sheet. This replaces existing validation in the range, including filtered rows.
+
+- `one-of-list` takes either `--values 'To Do,In Progress,Done!'` or `--values-json '["Paris, France","London, UK"]'`. Use non-empty literal entries.
+- `one-of-range` takes `--source 'Lists!A1:A10'`. An unqualified source refers to the target sheet. The source stays fixed for every cell.
+- `>`, `<`, `=`, `!=`, `contains`, `not-contains` and `formula` take `--value`. Quote comparison operators in the shell. For a custom formula use `--rule formula --value '=ISEMAIL(E2)'`.
+- Invalid input shows a warning by default. Use `--strict` to reject it. Set `--help-text` to explain the rule. Only the two list rules accept `--no-dropdown`, which hides the menu.
+
+### list-validations — List rules by range
+
+```bash
+gws sheets list-validations <spreadsheet-id> [--sheet <name>]
+```
+
+Each entry in `rules` describes a rectangle of cells with the same validation. `count` counts rectangles. Only validation and grid metadata are requested. A failed read returns an error without a partial list.
+
+The default scan skips connected data source sheets. When any are skipped, `skipped_sheets` lists each `title` and `reason`. If all sheets are skipped, `rules` is empty and `count` is 0. Naming a connected data source with `--sheet` returns an error.
+
+Very large spreadsheets can take several minutes. On HTTP 429, the command retries up to 12 times and waits up to three minutes in total. Use `--sheet` to scan one sheet.
+
+### delete-validation — Clear validation in a range
+
+```bash
+gws sheets delete-validation <spreadsheet-id> <range>
+```
+
+Use the same bounded range syntax as `add-validation`. This removes validation even on filtered rows and preserves values and formatting.
 
 ## Output Modes
 
