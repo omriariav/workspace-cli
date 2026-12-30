@@ -402,7 +402,7 @@ var sheetsDeleteConditionalFormatCmd = &cobra.Command{
 
 // Build fresh commands so request tests can run the same handlers against
 // a local Sheets service without changing the shared client factory.
-func validationCommands(service validationService) []*cobra.Command {
+func validationCommands(service validationService, wait validationWait) []*cobra.Command {
 	add := &cobra.Command{
 		Use:   "add-validation <spreadsheet-id> <range>",
 		Short: "Set a dropdown or another data validation rule",
@@ -431,8 +431,14 @@ Use --value with >, <, =, !=, contains, not-contains or formula.`,
 	list := &cobra.Command{
 		Use:   "list-validations <spreadsheet-id>",
 		Short: "List data validation rules by range across all sheets or one sheet",
-		Args:  validationArgs(1),
-		RunE:  service.runSheetsListValidations,
+		Long: `List data validation rules by range across all sheets or one sheet.
+Large spreadsheets can take several minutes. If Sheets limits reads (HTTP 429),
+gws retries up to 12 times with at most three minutes of waiting in total.
+Use --sheet to limit the scan to one sheet.`,
+		Args: validationArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return service.runSheetsListValidations(cmd, args, wait)
+		},
 	}
 	list.Flags().String("sheet", "", "Limit results to this sheet name")
 	remove := &cobra.Command{
@@ -677,7 +683,7 @@ func init() {
 			return nil, err
 		}
 		return factory.Sheets()
-	})...)
+	}, waitForValidationQuota)...)
 }
 
 func runSheetsInfo(cmd *cobra.Command, args []string) error {
@@ -3151,7 +3157,7 @@ func (service validationService) runSheetsDeleteValidation(cmd *cobra.Command, a
 	return service.setValidation(cmd, args, nil, nil)
 }
 
-func (service validationService) runSheetsListValidations(cmd *cobra.Command, args []string) error {
+func (service validationService) runSheetsListValidations(cmd *cobra.Command, args []string, wait validationWait) error {
 	name, _ := cmd.Flags().GetString("sheet")
 	if cmd.Flags().Changed("sheet") && strings.TrimSpace(name) == "" {
 		return usageErrorf("give a name with --sheet or omit it to list all sheets")
@@ -3162,7 +3168,8 @@ func (service validationService) runSheetsListValidations(cmd *cobra.Command, ar
 	if err != nil {
 		return p.PrintError(err)
 	}
-	tabs, err := validationSheets(ctx, svc, args[0])
+	reads := newValidationReads(wait)
+	tabs, err := validationSheets(reads.get(ctx, validationMetadata(svc, args[0])))
 	if err != nil {
 		return p.PrintError(err)
 	}
@@ -3176,7 +3183,7 @@ func (service validationService) runSheetsListValidations(cmd *cobra.Command, ar
 		if tab.SheetType == "OBJECT" {
 			continue
 		}
-		rows, err := sheetValidations(ctx, svc, args[0], tab)
+		rows, err := reads.sheetValidations(ctx, svc, args[0], tab)
 		if err != nil {
 			return p.PrintError(fmt.Errorf("failed to list validations for %q: %w", tab.Title, err))
 		}

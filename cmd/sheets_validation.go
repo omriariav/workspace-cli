@@ -3,16 +3,103 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"math"
+	"math/rand/v2"
+	"net/http"
+	"os"
 	"reflect"
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/spf13/cobra"
+	"golang.org/x/term"
+	"google.golang.org/api/googleapi"
 	"google.golang.org/api/sheets/v4"
 )
+
+type validationWait func(context.Context, time.Duration) error
+
+func waitForValidationQuota(ctx context.Context, delay time.Duration) error {
+	timer := time.NewTimer(delay)
+	defer timer.Stop()
+	select {
+	case <-ctx.Done():
+		return ctx.Err()
+	case <-timer.C:
+		return nil
+	}
+}
+
+// Share both limits across metadata, sheets and chunks. Reset only the
+// exponential delay when a read succeeds.
+const (
+	maxValidationRetries = 12
+	maxValidationWait    = 3 * time.Minute
+)
+
+type validationReads struct {
+	wait     validationWait
+	progress io.Writer
+	retries  int
+	waited   time.Duration
+}
+
+func newValidationReads(wait validationWait) *validationReads {
+	reads := &validationReads{wait: wait}
+	// Keep redirected JSON/YAML stderr parseable as one error document.
+	if !quiet && (GetFormat() == "text" || term.IsTerminal(int(os.Stderr.Fd()))) {
+		reads.progress = os.Stderr
+	}
+	return reads
+}
+
+func validationRetryAfter(header string, now time.Time) time.Duration {
+	header = strings.TrimSpace(header)
+	if header == "" {
+		return 0
+	}
+	// Cap before converting to a duration, even for overflowing values.
+	if seconds, err := strconv.ParseUint(header, 10, 64); err == nil || errors.Is(err, strconv.ErrRange) {
+		return time.Duration(min(seconds, uint64(maxValidationWait/time.Second))) * time.Second
+	}
+	if when, err := http.ParseTime(header); err == nil {
+		return when.Sub(now)
+	}
+	return 0
+}
+
+func (r *validationReads) get(ctx context.Context, call *sheets.SpreadsheetsGetCall) (*sheets.Spreadsheet, error) {
+	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return nil, err
+		}
+		book, err := call.Context(ctx).Do()
+		var apiErr *googleapi.Error
+		if !errors.As(err, &apiErr) || apiErr.Code != http.StatusTooManyRequests {
+			return book, err
+		}
+		if r.retries >= maxValidationRetries || r.waited >= maxValidationWait {
+			return nil, err
+		}
+		// Retry-After sets a lower bound within the remaining wait budget.
+		backoff := min((time.Second<<attempt)+rand.N(time.Second), 64*time.Second)
+		after := validationRetryAfter(apiErr.Header.Get("Retry-After"), time.Now())
+		delay := min(max(backoff, after), maxValidationWait-r.waited)
+		if r.progress != nil {
+			fmt.Fprintf(r.progress, "Sheets read quota reached (HTTP 429). Waiting %s before retrying.\n", delay.Round(time.Millisecond))
+		}
+		r.retries++
+		r.waited += delay
+		if err := r.wait(ctx, delay); err != nil {
+			return nil, err
+		}
+	}
+}
 
 type validationService func(context.Context) (*sheets.Service, error)
 
@@ -184,8 +271,11 @@ func validationRule(cmd *cobra.Command) (*sheets.DataValidationRule, *validation
 	return rule, nil, nil
 }
 
-func validationSheets(ctx context.Context, svc *sheets.Service, id string) ([]*sheets.SheetProperties, error) {
-	book, err := svc.Spreadsheets.Get(id).Fields("sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))").Context(ctx).Do()
+func validationMetadata(svc *sheets.Service, id string) *sheets.SpreadsheetsGetCall {
+	return svc.Spreadsheets.Get(id).Fields("sheets(properties(sheetId,title,sheetType,gridProperties(rowCount,columnCount)))")
+}
+
+func validationSheets(book *sheets.Spreadsheet, err error) ([]*sheets.SheetProperties, error) {
 	if err != nil {
 		return nil, fmt.Errorf("failed to get sheets: %w", err)
 	}
@@ -235,7 +325,7 @@ func (service validationService) setValidation(cmd *cobra.Command, args []string
 	if err != nil {
 		return p.PrintError(err)
 	}
-	tabs, err := validationSheets(ctx, svc, args[0])
+	tabs, err := validationSheets(validationMetadata(svc, args[0]).Context(ctx).Do())
 	if err != nil {
 		return p.PrintError(err)
 	}
@@ -342,9 +432,9 @@ func (scan *validationScan) addRow(row *sheets.RowData, y, startColumn int64) er
 	return nil
 }
 
-// Read only validation metadata. Bound memory even for wide, densely
-// populated sheets, and keep the previous row across request boundaries.
-func sheetValidations(ctx context.Context, svc *sheets.Service, id string, tab *sheets.SheetProperties) ([]map[string]any, error) {
+// Chunking limits the cells per response. The scan retains all distinct
+// rectangles until the listing succeeds, so result memory grows with them.
+func (r *validationReads) sheetValidations(ctx context.Context, svc *sheets.Service, id string, tab *sheets.SheetProperties) ([]map[string]any, error) {
 	if tab.SheetType == "DATA_SOURCE" {
 		return nil, fmt.Errorf("connected data sources do not support range reads, select a grid sheet with --sheet")
 	}
@@ -359,8 +449,9 @@ func sheetValidations(ctx context.Context, svc *sheets.Service, id string, tab *
 		area := quoteValidationSheet(tab.Title) + "!" + validationA1(&sheets.GridRange{
 			StartRowIndex: start, EndRowIndex: end, EndColumnIndex: size.ColumnCount,
 		}, false)
-		book, err := svc.Spreadsheets.Get(id).Ranges(area).
-			Fields("sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(dataValidation))))").Context(ctx).Do()
+		call := svc.Spreadsheets.Get(id).Ranges(area).
+			Fields("sheets(properties(sheetId,title,gridProperties(rowCount,columnCount)),data(startRow,startColumn,rowData(values(dataValidation))))")
+		book, err := r.get(ctx, call)
 		if err != nil {
 			return nil, fmt.Errorf("reading %s: %w", area, err)
 		}

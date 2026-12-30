@@ -1005,6 +1005,8 @@ gws sheets list-validations 1abc123xyz --sheet Plan
 
 Each entry in `rules` includes `sheet`, `range`, `condition`, `strict`, `show_custom_ui` and `help_text`. The `count` is the number of rectangles. Reads request only validation and grid metadata in sections. If a read fails the command returns an error and prints no partial list. Connected data sources do not support range reads. Use `--sheet` to select a regular grid sheet in such workbooks.
 
+Very large spreadsheets can take several minutes. On HTTP 429, the command retries up to 12 times and waits up to three minutes in total. Use `--sheet` to scan one sheet.
+
 ---
 
 ## gws sheets delete-validation

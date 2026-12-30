@@ -3,6 +3,7 @@ package cmd
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -11,8 +12,11 @@ import (
 	"strings"
 	"sync/atomic"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/spf13/cobra"
+	"github.com/spf13/viper"
 	"golang.org/x/oauth2"
 	"google.golang.org/api/option"
 	"google.golang.org/api/sheets/v4"
@@ -2475,9 +2479,11 @@ const validationLists = `{"sheetId":42,"title":"O'Brien","gridProperties":{"rowC
 const validationBook = `{"sheets":[{"properties":` + validationPlan + `},{"properties":` + validationLists + `}]}`
 
 type validationExchange struct {
-	area     string
-	write    string
-	response string
+	status     int
+	retryAfter string
+	area       string
+	write      string
+	response   string
 }
 
 func checkValidationJSON(t *testing.T, got, want string) {
@@ -2496,11 +2502,26 @@ func checkValidationJSON(t *testing.T, got, want string) {
 // even constructing the service is a failure (invalid command line).
 func runValidation(t *testing.T, exchanges []validationExchange, args ...string) (string, error) {
 	t.Helper()
+	return runValidationWithWait(t, t.Context(), func(context.Context, time.Duration) error {
+		t.Fatal("unexpected quota wait")
+		return nil
+	}, exchanges, args...)
+}
+
+func runValidationWithWait(t *testing.T, ctx context.Context, wait validationWait, exchanges []validationExchange, args ...string) (string, error) {
+	t.Helper()
 	isolateConfig(t)
 	t.Setenv("HOME", t.TempDir())
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	var calls atomic.Int32
 	root := &cobra.Command{Use: "sheets", SilenceErrors: true, SilenceUsage: true}
+	prevQuiet := quiet
+	defer func() { quiet = prevQuiet }()
+	root.PersistentFlags().BoolVar(&quiet, "quiet", false, "")
+	root.PersistentFlags().String("format", "json", "")
+	if err := viper.BindPFlag("format", root.PersistentFlags().Lookup("format")); err != nil {
+		t.Fatal(err)
+	}
 	root.AddCommand(validationCommands(func(ctx context.Context) (*sheets.Service, error) {
 		if len(exchanges) == 0 {
 			t.Fatal("invalid input reached service construction")
@@ -2530,6 +2551,14 @@ func runValidation(t *testing.T, exchanges []validationExchange, args ...string)
 				t.Errorf("request %d: got %s %s, want %s %s fields=%q ranges=%q", n, r.Method, r.URL, method, path, fields, step.area)
 			}
 			w.Header().Set("Content-Type", "application/json")
+			if step.status != 0 {
+				if step.retryAfter != "" {
+					w.Header().Set("Retry-After", step.retryAfter)
+				}
+				w.WriteHeader(step.status)
+				_, _ = fmt.Fprintf(w, `{"error":{"code":%d,"message":"read failed"}}`, step.status)
+				return
+			}
 			if step.response == "" {
 				w.WriteHeader(http.StatusBadRequest)
 				_, _ = io.WriteString(w, `{"error":{"code":400,"message":"read failed"}}`)
@@ -2539,9 +2568,9 @@ func runValidation(t *testing.T, exchanges []validationExchange, args ...string)
 		}))
 		t.Cleanup(server.Close)
 		return sheets.NewService(ctx, option.WithEndpoint(server.URL+"/"), option.WithTokenSource(oauth2.StaticTokenSource(&oauth2.Token{AccessToken: "fake"})))
-	})...)
+	}, wait)...)
 	root.SetArgs(args)
-	out, err := captureStdout(t, root.Execute)
+	out, err := captureStdout(t, func() error { return root.ExecuteContext(ctx) })
 	if got := int(calls.Load()); got != len(exchanges) {
 		t.Errorf("got %d requests, want %d", got, len(exchanges))
 	}
@@ -2751,4 +2780,209 @@ func TestSheetsValidationDataSource(t *testing.T) {
 	if err == nil || out != "" || !strings.Contains(err.Error(), "--sheet") {
 		t.Errorf("expected a suggestion to select a grid sheet, got %q, error %v", out, err)
 	}
+}
+
+func TestSheetsValidationQuotaRecovery(t *testing.T) {
+	const area = "'O''Brien'!A1:AA50"
+	const empty = `{"sheets":[{"properties":` + validationLists + `,"data":[{}]}]}`
+	exchanges := []validationExchange{
+		{status: 429, retryAfter: "61"}, {response: validationBook},
+		{area: area, status: 429}, {area: area, response: empty},
+	}
+	for _, format := range []string{"json", "yaml", "text", "quiet"} {
+		t.Run(format, func(t *testing.T) {
+			var delays []time.Duration
+			wait := func(_ context.Context, d time.Duration) error {
+				delays = append(delays, d)
+				return nil
+			}
+			args := []string{"list-validations", "book", "--sheet", "O'Brien", "--format", "text"}
+			if format == "quiet" {
+				args = append(args, "--quiet")
+			} else {
+				args[len(args)-1] = format
+			}
+			var out string
+			var err error
+			stderr := captureStderrStr(t, func() {
+				out, err = runValidationWithWait(t, t.Context(), wait, exchanges, args...)
+			})
+			if err != nil || len(delays) != 2 || delays[0] != 61*time.Second || delays[1] < time.Second || delays[1] >= 2*time.Second {
+				t.Fatalf("delays %v, error %v", delays, err)
+			}
+			if format == "text" {
+				if strings.Count(stderr, "429") != 2 || !strings.Contains(stderr, "1m1s") {
+					t.Errorf("missing wait notices: %q", stderr)
+				}
+			} else if stderr != "" {
+				t.Errorf("unexpected stderr %q", stderr)
+			}
+			if format == "quiet" && out != "" || strings.Contains(out, "429") {
+				t.Errorf("unexpected stdout %q", out)
+			}
+			if format == "json" {
+				checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"O'Brien","rules":[],"count":0}`)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationQuotaExhaustion(t *testing.T) {
+	const first = `{"sheets":[{"properties":` + validationPlan + `,"data":[{"rowData":[{"values":[{"dataValidation":{"condition":{"type":"BOOLEAN"}}}]}]}]}]}`
+	const area = "'Plan'!A10001:J10001"
+	for _, tc := range []struct {
+		name, header string
+		waits        int
+	}{
+		{"backoff", "", 8}, {"oversized retry after", "9999999999999999999999999", 1},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			exchanges := []validationExchange{{response: validationBook}, {area: "'Plan'!A1:J10000", response: first}}
+			for i := 0; i <= tc.waits; i++ {
+				exchanges = append(exchanges, validationExchange{area: area, status: 429, retryAfter: tc.header})
+			}
+			var total time.Duration
+			var calls int
+			wait := func(_ context.Context, d time.Duration) error {
+				if tc.header == "" && calls < 6 {
+					base := time.Second << calls
+					if d < base || d >= base+time.Second {
+						t.Errorf("wait %d = %v", calls, d)
+					}
+				}
+				total += d
+				calls++
+				return nil
+			}
+			var out string
+			var err error
+			stderr := captureStderrStr(t, func() {
+				out, err = runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book")
+			})
+			if total != 3*time.Minute || calls != tc.waits || out != "" || resolveExitError(err, io.Discard) != ExitTransient {
+				t.Errorf("waited %v in %d calls, stdout %q, error %v", total, calls, out, err)
+			}
+			if !json.Valid([]byte(stderr)) || !strings.Contains(stderr, "429") {
+				t.Errorf("expected one structured error, got %q", stderr)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationQuotaCancellation(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	wait := func(ctx context.Context, d time.Duration) error {
+		cancel()
+		return ctx.Err()
+	}
+	out, err := runValidationWithWait(t, ctx, wait, []validationExchange{{status: 429}}, "list-validations", "book")
+	if !errors.Is(err, context.Canceled) || out != "" {
+		t.Fatalf("stdout %q, error %v", out, err)
+	}
+
+	// Exercise the production timer under a virtual clock, with cancellation
+	// arriving only after the goroutine has blocked on the timer.
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		start := time.Now()
+		done := make(chan error, 1)
+		go func() { done <- waitForValidationQuota(ctx, time.Minute) }()
+		synctest.Wait()
+		cancel()
+		if err := <-done; !errors.Is(err, context.Canceled) || time.Since(start) != 0 {
+			t.Fatalf("cancellation took %v, error %v", time.Since(start), err)
+		}
+	})
+}
+
+func TestSheetsValidationQuotaNoRetry(t *testing.T) {
+	const change = `{"requests":[{"setDataValidation":{"range":{"sheetId":0,"startRowIndex":0,"endRowIndex":1,"startColumnIndex":0,"endColumnIndex":1},"filteredRowsIncluded":true`
+	const rule = `,"rule":{"condition":{"type":"NUMBER_GREATER","values":[{"userEnteredValue":"0"}]},"strict":false,"showCustomUi":false}`
+	for _, tc := range []struct {
+		name      string
+		args      []string
+		exchanges []validationExchange
+	}{
+		{"server error", []string{"list-validations", "book"}, []validationExchange{{response: validationBook}, {area: "'Plan'!A1:J10000", status: 503}}},
+		{"write metadata", []string{"delete-validation", "book", "A1"}, []validationExchange{{status: 429}}},
+		{"delete", []string{"delete-validation", "book", "A1"}, []validationExchange{{response: validationBook}, {write: change + `}}]}`, status: 429}}},
+		{"add", []string{"add-validation", "book", "A1", "--rule", ">", "--value", "0"}, []validationExchange{{response: validationBook}, {write: change + rule + `}}]}`, status: 429}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			out, err := runValidation(t, tc.exchanges, tc.args...)
+			if out != "" || resolveExitError(err, io.Discard) != ExitTransient {
+				t.Errorf("stdout %q, error %v", out, err)
+			}
+		})
+	}
+}
+
+func TestSheetsValidationQuotaSharedLimits(t *testing.T) {
+	// One metadata retry, followed by a quota hit on each of twelve chunks.
+	// Short waits leave time in the budget when the retry count runs out.
+	plan := strings.Replace(validationPlan, "10001", "120000", 1)
+	exchanges := []validationExchange{{status: 429}, {response: `{"sheets":[{"properties":` + plan + `}]}`}}
+	for i := 0; i < 12; i++ {
+		area := fmt.Sprintf("'Plan'!A%d:J%d", 1+i*10000, (i+1)*10000)
+		exchanges = append(exchanges, validationExchange{area: area, status: 429})
+		if i < 11 {
+			response := fmt.Sprintf(`{"sheets":[{"properties":%s,"data":[{"startRow":%d}]}]}`, plan, i*10000)
+			exchanges = append(exchanges, validationExchange{area: area, response: response})
+		}
+	}
+	var calls int
+	wait := func(_ context.Context, d time.Duration) error {
+		calls++
+		if d < time.Second || d >= 2*time.Second {
+			t.Errorf("expected backoff to reset, got %v", d)
+		}
+		return nil
+	}
+	out, err := runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book")
+	if calls != 12 || out != "" || resolveExitError(err, io.Discard) != ExitTransient {
+		t.Errorf("waits %d, stdout %q, error %v", calls, out, err)
+	}
+}
+
+func TestSheetsValidationQuotaRetryAfter(t *testing.T) {
+	now := time.Date(2026, time.January, 1, 0, 0, 0, 0, time.UTC)
+	for _, tc := range []struct {
+		header string
+		want   time.Duration
+	}{
+		{" 65 ", 65 * time.Second},
+		{now.Add(80 * time.Second).Format(http.TimeFormat), 80 * time.Second},
+		{"nonsense", 0}, {"-1", 0}, {"", 0},
+	} {
+		if got := validationRetryAfter(tc.header, now); got != tc.want {
+			t.Errorf("%q gave %v, want %v", tc.header, got, tc.want)
+		}
+	}
+}
+
+func TestSheetsValidationQuotaResume(t *testing.T) {
+	const cell = `{"values":[{"dataValidation":{"condition":{"type":"BOOLEAN"}}}]}`
+	const prefix = `{"sheets":[{"properties":` + validationPlan + `,"data":[{`
+	const first = "'Plan'!A1:J10000"
+	const last = "'Plan'!A10001:J10001"
+	exchanges := []validationExchange{
+		{status: 429, retryAfter: "115"}, {response: validationBook},
+		{area: first, response: prefix + `"startRow":9999,"rowData":[` + cell + `]}]}]}`},
+		{area: last, status: 429, retryAfter: "120"},
+		{area: last, response: prefix + `"startRow":10000,"rowData":[` + cell + `]}]}]}`},
+	}
+	var delays []time.Duration
+	wait := func(_ context.Context, d time.Duration) error {
+		delays = append(delays, d)
+		return nil
+	}
+	out, err := runValidationWithWait(t, t.Context(), wait, exchanges, "list-validations", "book", "--sheet", "Plan")
+	if err != nil || !reflect.DeepEqual(delays, []time.Duration{115 * time.Second, 65 * time.Second}) {
+		t.Fatalf("waits %v, error %v", delays, err)
+	}
+	checkValidationJSON(t, out, `{"spreadsheet":"book","sheet":"Plan","count":1,"rules":[
+		{"sheet":"Plan","range":"A10000:A10001","condition":{"type":"BOOLEAN","values":[]},"strict":false,"show_custom_ui":false,"help_text":""}
+	]}`)
 }

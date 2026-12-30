@@ -455,6 +455,8 @@ gws sheets list-validations <spreadsheet-id> [--sheet <name>]
 
 Lists all sheets by default. Each entry in `rules` describes a rectangle of cells with the same validation. `count` counts rectangles. Only validation and grid metadata are requested. A failed read returns an error without a partial list. For workbooks with connected data sources, use `--sheet` to select a regular grid sheet.
 
+Very large spreadsheets can take several minutes. On HTTP 429, the command retries up to 12 times and waits up to three minutes in total. Use `--sheet` to scan one sheet.
+
 ### delete-validation — Clear validation in a range
 
 ```bash
