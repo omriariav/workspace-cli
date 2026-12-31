@@ -54,7 +54,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.46.0** - Gmail reports incomplete thread lists and failed archives. Sheets supports data validation and Slides supports native lists. Long-running commands can follow multiple refresh token rotations.
+**v1.47.0** - The `--rate-limit` flag spaces Google API requests. Rate limits and exhausted quotas no longer exit as login errors. Slides style commands honor `--from` without `--to`.
 
 ## Roadmap
 
