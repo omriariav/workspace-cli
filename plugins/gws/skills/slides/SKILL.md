@@ -248,6 +248,8 @@ gws slides update-text-style <presentation-id> --object-id <id> [flags]
 
 Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
+The command exits with code 2 before calling Slides if `--from` is negative or if both flags are set and `0 <= --to <= --from`. A negative `--to` means the end of the text.
+
 **Flags:**
 - `--object-id string` — Shape containing text (required)
 - `--from int` / `--to int` — Zero-based start (inclusive) and end (exclusive)
@@ -330,6 +332,8 @@ gws slides update-paragraph-style <presentation-id> --object-id <id> [flags]
 ```
 
 Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two. The style applies to every paragraph that overlaps the selection.
+
+The command exits with code 2 before calling Slides if `--from` is negative or if both flags are set and `0 <= --to <= --from`. A negative `--to` means the end of the text.
 
 **Flags:**
 - `--object-id string` — Shape containing text (required)
