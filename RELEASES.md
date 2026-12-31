@@ -1,5 +1,22 @@
 # Releases
 
+## v1.47.0
+
+**Request spacing, clear quota errors and correct Slides ranges**
+
+- **Request spacing** ([#256](https://github.com/omriariav/workspace-cli/pull/256), completes [#215](https://github.com/omriariav/workspace-cli/issues/215)). The new global `--rate-limit` flag spaces Google API requests, for example `gws gmail list --all --rate-limit 5/s`. It takes a positive whole number as `N/s` or `N/m`. Pages, lookups, parallel requests and retries all count, and so does `gws search`. Sign-in, token refresh, update checks and downloads from other hosts do not. Each `gws` process has its own limit. The flag is off by default.
+- **Rate limit and quota errors** ([#255](https://github.com/omriariav/workspace-cli/pull/255), part of [#215](https://github.com/omriariav/workspace-cli/issues/215)). `gws` now tells a rate limit and an exhausted quota apart from a login problem. Errors on stderr add `error_type`. It is `rate_limit` for HTTP 429 or a 403 that gives only rate-limit reasons. It is `quota_exceeded` for a 403 that gives only quota or daily-limit reasons. These errors and 5xx errors also add `retry_after_seconds` when Google sends a usable `Retry-After` header. Text output shows both as extra lines. A 403 with missing, mixed or unknown reasons still counts as a login or permission error. This adds no automatic retries.
+- **Slides text ranges** ([#254](https://github.com/omriariav/workspace-cli/pull/254), fixes [#252](https://github.com/omriariav/workspace-cli/issues/252)). With `--from` and no `--to`, `gws slides update-text-style` and `update-paragraph-style` now style from that index to the end of the text. Before, they ignored `--from` and styled all text.
+- **Search errors** ([#256](https://github.com/omriariav/workspace-cli/pull/256)). When `gws search` cannot connect, the error no longer shows the request URL, which includes your API key. If errors from an older version were saved or shared, consider replacing the key.
+
+**Upgrade notes**
+
+- Check exit codes in scripts. In every command except `gws search`, a failure on a rate-limit 403 now exits 4, and a failure on an exhausted-quota 403 exits 1. Both exited 3 before. HTTP 401 and other 403s still exit 3. HTTP 429 and 5xx still exit 4.
+- `gws search` used to exit 1 for every failed request. Now HTTP 401 and other 403s exit 3. HTTP 429, rate-limit 403s and 5xx exit 4. Exhausted-quota 403s, other HTTP errors and connection errors still exit 1.
+- A daily limit that Google reports as HTTP 429 shows as `rate_limit`, not `quota_exceeded`.
+- Scripts that passed `--from` without `--to` to the two Slides style commands now style less text. These commands now exit 2, before any request, for a negative `--from` or for a `--to` that is not greater than the given `--from`.
+- There are no new permissions. Without `--rate-limit`, `gws` adds no spacing between requests.
+
 ## v1.46.0
 
 **Gmail reports incomplete results, Sheets adds dropdowns and Slides adds native lists**
