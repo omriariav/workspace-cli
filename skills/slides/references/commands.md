@@ -10,6 +10,7 @@ Complete flag and option reference for `gws slides` commands.
 |------|------|---------|-------------|
 | `--config` | string | `~/.config/gws/config.yaml` | Config file path |
 | `--format` | string | `json` | Output format: `json`, `yaml`, or `text` |
+| `--rate-limit` | string | off | Space Google API requests per process, in requests per second (`N/s`) or minute (`N/m`) |
 | `--quiet` | bool | `false` | Suppress output (useful for scripted actions) |
 
 ---
@@ -275,6 +276,8 @@ One of `--object-id` or `--notes` is required.
 
 Updates text styling within a shape (bold, italic, font, color). Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
 
+The command exits with code 2 before calling Slides if `--from` is negative or if both flags are set and `0 <= --to <= --from`. A negative `--to` means the end of the text.
+
 ```
 Usage: gws slides update-text-style <presentation-id> [flags]
 ```
@@ -407,6 +410,8 @@ Usage: gws slides update-table-border <presentation-id> [flags]
 ## gws slides update-paragraph-style
 
 Updates alignment and spacing for every paragraph that overlaps the selection. Use `--from` alone to select from that index to the end, `--to` alone to start at zero, or neither to select all text. Indexes count UTF-16 code units, so many emoji count as two.
+
+The command exits with code 2 before calling Slides if `--from` is negative or if both flags are set and `0 <= --to <= --from`. A negative `--to` means the end of the text.
 
 ```
 Usage: gws slides update-paragraph-style <presentation-id> [flags]

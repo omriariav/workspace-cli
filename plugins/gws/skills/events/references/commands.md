@@ -11,6 +11,7 @@ All commands accept the standard `gws` global flags:
 | Flag | Description |
 |------|-------------|
 | `--format <fmt>` | Output format: `json`, `yaml`, or `text` (default `json`) |
+| `--rate-limit <rate>` | Space Google API requests per process, in requests per second (`N/s`) or minute (`N/m`). Off by default. |
 | `--quiet` | Suppress output |
 | `--config <path>` | Alternate config file |
 

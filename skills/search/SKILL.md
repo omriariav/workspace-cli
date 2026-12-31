@@ -73,6 +73,19 @@ gws search "query" --format yaml    # YAML format
 gws search "query" --format text    # Human-readable text
 ```
 
+## Rate limits and quotas
+
+Check `error_type` on stderr alongside the exit code.
+
+| Exit code | `error_type` | What to do |
+|-----------|--------------|------------|
+| 4 | `rate_limit` | Wait before retrying. If present, wait at least `retry_after_seconds` seconds. |
+| 1 | `quota_exceeded` | Wait for the quota to reset. Repeated retries won't restore it. |
+
+HTTP 429 always gives `rate_limit`. For HTTP 403, all reasons must indicate a rate limit or all must indicate an exhausted quota. Other 403s and HTTP 401 exit 3. Check credentials and permissions in those cases.
+
+`--rate-limit 5/s` spaces Google API requests within one process. When running separate `gws search` commands, pause between calls.
+
 ## Tips for AI Agents
 
 - Always use `--format json` (the default) for programmatic parsing

@@ -22,4 +22,5 @@ The user config owns `enabled` and `providers.*.enabled`. A repository `.gws/hoo
 | --- | --- |
 | `--config <path>` | Override the main GWS configuration file. |
 | `--format <format>` | Output format: `json`, `yaml`, or `text`. |
+| `--rate-limit <rate>` | Space Google API requests per process, in requests per second (`N/s`) or minute (`N/m`). Off by default. |
 | `--quiet` | Suppress normal output for scripted use. |
