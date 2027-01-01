@@ -17,6 +17,15 @@
 - **Built for AI agents.** Ships a Claude Code plugin and a Codex plugin with one skill per service, structured output, and predictable flags — no wrapper code required.
 - **Commands are compiled in.** About 300 task-shaped commands with stable flags; nothing is discovered over the network at startup.
 
+## Google Workspace access for AI agents
+
+Starting **February 1, 2027**, Google requires external AI agents to access Workspace data through Google's Workspace MCP servers or its [official CLI, `gwscli`](https://developers.google.com/workspace/guides/workspace-cli).
+This rule applies to agents running this project's `gws`, including through our Claude Code and Codex plugins. `gws` calls Workspace APIs directly.
+The internal-use exception covers eligible projects used only within one Workspace organization. A Workspace super administrator must enable it, so personal Google accounts don't qualify.
+
+The rule also covers tools that systematically retrieve user data for AI indexing, embedding, or queries. It doesn't mention manual use or scripts without AI, or guarantee an exemption for either.
+This is our reading and should not be taken as legal advice. Check [Google's terms](https://workspace.google.com/terms/ai-tools) and [overview](https://developers.google.com/workspace/tools-safety).
+
 ## Installation
 
 ```bash
@@ -49,11 +58,11 @@ Google publishes two Workspace command-line tools of its own, and one of them sh
 | Command surface | About 300 hand-written commands compiled into the binary | Generated at runtime from Google's Discovery documents | A curated set of actions discovered from Google's backend at runtime |
 | Calling style | Task flags: `gws gmail send --to … --subject …` | API-shaped: `--params '{…}'` and `--json '{…}'` | Task flags: `gwscli gmail create_draft …` |
 | Services | 14, including Groups, Keep, Forms, Workspace Events | Every API with a Discovery document | 9 (Gmail, Calendar, Drive, Docs, Sheets, Slides, Chat, Tasks, People) |
-| Sending email | Yes (`send`, `reply`, `forward`) | Yes | Drafts only |
+| Sending email | Yes (`send`, `reply`, `forward`) | Yes | Yes (`send_message`, `reply`, `forward`) |
 | Admin governance | OAuth scopes only | OAuth scopes only | Workspace admin policies and approval prompts |
 | Agent integration | Claude Code and Codex plugins, one skill per service | Agent skills and a Gemini CLI extension | Packaged agent skills |
 
-**Choose this project** if you want stable, task-shaped commands with deep per-service coverage in a single Go binary. **Choose `gwscli`** if you need Google support or admin-enforced controls on what an agent may do. **Choose `googleworkspace/cli`** if you need an API method nothing else wraps.
+**Choose this project** if you want stable, task-shaped commands with deep per-service coverage in a single Go binary. **Choose `gwscli`** if you need Google support or admin-enforced controls on what an agent may do. It's the CLI Google names in its [rule for external AI agents](#google-workspace-access-for-ai-agents). **Choose `googleworkspace/cli`** if you need an API method nothing else wraps.
 
 **Binary name overlap:** this project and `googleworkspace/cli` both install `gws`. If you use both, install one under another name — for example `go build -o ~/bin/gws-go ./cmd/gws` from a clone of this repository.
 
@@ -785,6 +794,8 @@ gws auth logout && gws auth login
 
 ## Claude Code Plugin
 
+Before using this plugin, read [Google Workspace access for AI agents](#google-workspace-access-for-ai-agents).
+
 `gws` ships with a Claude Code plugin that teaches Claude how to use every command. Install it to get context-aware help for all 10+ services:
 
 ```bash
@@ -792,9 +803,11 @@ gws auth logout && gws auth login
 /install-plugin omriariav/workspace-cli
 ```
 
-The plugin includes 15 skills (one per Google service + auth setup, plus `gws-setup`), each with quick reference tables, detailed flag documentation, and AI agent tips.
+The plugin includes 16 skills (one per Google service + auth setup, plus `gws-setup`), each with quick reference tables, detailed flag documentation, and AI agent tips.
 
 ## Codex Plugin
+
+Before using this plugin, read [Google Workspace access for AI agents](#google-workspace-access-for-ai-agents).
 
 `gws` also ships with a repo-local Codex plugin under `plugins/gws`, registered through `.agents/plugins/marketplace.json`. It mirrors the Claude Code skills with Codex-valid `SKILL.md` frontmatter and `agents/openai.yaml` metadata, so Codex can invoke skills such as `$gws-gmail`, `$gws-calendar`, and `$gws-drive`.
 
