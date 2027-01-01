@@ -54,7 +54,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.47.0** - The `--rate-limit` flag spaces Google API requests. Rate limits and exhausted quotas no longer exit as login errors. Slides style commands honor `--from` without `--to`.
+**v1.47.1** - The README explains Google's rule for AI agents. The skills document request limits, Search quota errors and invalid Slides style ranges.
 
 ## Roadmap
 
