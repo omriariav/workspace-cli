@@ -19,12 +19,12 @@
 
 ## Google Workspace access for AI agents
 
-Starting **February 1, 2027**, Google requires external AI agents to access Workspace data through Google’s Workspace MCP servers or its [official CLI, `gwscli`](https://developers.google.com/workspace/guides/workspace-cli).
-This rule applies to agents running this project’s `gws`, including through our Claude Code and Codex plugins. `gws` calls Workspace APIs directly.
-Workspace super administrators can enable an internal-use exception for eligible projects used only within their organization. Personal Google accounts don’t qualify.
+Starting **February 1, 2027**, Google requires external AI agents to access Workspace data through Google's Workspace MCP servers or its [official CLI, `gwscli`](https://developers.google.com/workspace/guides/workspace-cli).
+This rule applies to agents running this project's `gws`, including through our Claude Code and Codex plugins. `gws` calls Workspace APIs directly.
+The internal-use exception covers eligible projects used only within one Workspace organization. A Workspace super administrator must enable it, so personal Google accounts don't qualify.
 
-The rule also covers tools that systematically retrieve user data for AI indexing, embedding, or queries. It doesn’t mention manual use or scripts without AI, or guarantee an exemption for either.
-This is our reading and should not be taken as legal advice. Check [Google’s terms](https://workspace.google.com/terms/ai-tools) and [overview](https://developers.google.com/workspace/tools-safety).
+The rule also covers tools that systematically retrieve user data for AI indexing, embedding, or queries. It doesn't mention manual use or scripts without AI, or guarantee an exemption for either.
+This is our reading and should not be taken as legal advice. Check [Google's terms](https://workspace.google.com/terms/ai-tools) and [overview](https://developers.google.com/workspace/tools-safety).
 
 ## Installation
 
@@ -62,7 +62,7 @@ Google publishes two Workspace command-line tools of its own, and one of them sh
 | Admin governance | OAuth scopes only | OAuth scopes only | Workspace admin policies and approval prompts |
 | Agent integration | Claude Code and Codex plugins, one skill per service | Agent skills and a Gemini CLI extension | Packaged agent skills |
 
-**Choose this project** if you want stable, task-shaped commands with deep per-service coverage in a single Go binary. **Choose `gwscli`** if you need Google support or admin-enforced controls on what an agent may do. It’s the CLI Google names in its [rule for external AI agents](#google-workspace-access-for-ai-agents). **Choose `googleworkspace/cli`** if you need an API method nothing else wraps.
+**Choose this project** if you want stable, task-shaped commands with deep per-service coverage in a single Go binary. **Choose `gwscli`** if you need Google support or admin-enforced controls on what an agent may do. It's the CLI Google names in its [rule for external AI agents](#google-workspace-access-for-ai-agents). **Choose `googleworkspace/cli`** if you need an API method nothing else wraps.
 
 **Binary name overlap:** this project and `googleworkspace/cli` both install `gws`. If you use both, install one under another name — for example `go build -o ~/bin/gws-go ./cmd/gws` from a clone of this repository.
 
