@@ -186,15 +186,6 @@ Support Google Workspace domain-wide delegation via service accounts, enabling s
 gws auth login --service-account key.json --subject admin@company.com
 ```
 
-### jq / Go template filtering (P3, M) — #117
-
-Add `--jq` and `--template` flags for output filtering.
-
-```bash
-gws gmail list --max 5 --jq '.[].subject'
-gws calendar events --template '{{range .}}{{.summary}} at {{.start}}{{end}}'
-```
-
 ### Extension / plugin system (P3, C) — #118
 
 Allow custom commands via git-cloned extensions.
