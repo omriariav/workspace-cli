@@ -221,6 +221,23 @@ func TestPersistentPreRunE_EmptyTemplateBeforeCommand(t *testing.T) {
 	}
 }
 
+func TestHandleIntrospection_FilterFailOnDataDoesNotClaimCommandRan(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--schema", "--jq", `error("x")`}, &out)
+	if !handled {
+		t.Fatal("expected --schema to be handled")
+	}
+	if err == nil {
+		t.Fatal("expected filter to fail on the schema data")
+	}
+	if strings.Contains(err.Error(), "the command itself had already run") {
+		t.Errorf("introspection error claims the command ran: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "--jq failed on the data") {
+		t.Errorf("error %q does not name the filter failure", err.Error())
+	}
+}
+
 func TestHandleIntrospection_EmptyJQIsError(t *testing.T) {
 	var out bytes.Buffer
 	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--schema", "--jq", ""}, &out)

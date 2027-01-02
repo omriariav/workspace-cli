@@ -24,9 +24,10 @@ type CompiledFilter struct {
 // go through the wrapped printer and are never filtered.
 type FilterPrinter struct {
 	Printer
-	w    io.Writer
-	jq   *gojq.Code
-	tmpl *template.Template
+	w            io.Writer
+	jq           *gojq.Code
+	tmpl         *template.Template
+	afterCommand bool
 }
 
 // CompileFilter parses --jq or --template. Empty strings mean both flags
@@ -60,12 +61,16 @@ func CompileFilter(jqSrc, tmplSrc string) (*CompiledFilter, error) {
 
 // WrapCompiledFilter applies an already compiled filter.
 func WrapCompiledFilter(inner Printer, w io.Writer, f *CompiledFilter) *FilterPrinter {
-	return &FilterPrinter{Printer: inner, w: w, jq: f.jq, tmpl: f.tmpl}
+	return &FilterPrinter{Printer: inner, w: w, jq: f.jq, tmpl: f.tmpl, afterCommand: true}
 }
 
 // PrintTo filters data as JSON-shaped values and writes the result to w.
+// Used when no command ran, such as --schema: a filter error does not
+// claim that the command had already run.
 func (f *CompiledFilter) PrintTo(w io.Writer, data interface{}) error {
-	return WrapCompiledFilter(NewNullPrinter(), w, f).Print(data)
+	p := WrapCompiledFilter(NewNullPrinter(), w, f)
+	p.afterCommand = false
+	return p.Print(data)
 }
 
 // Print filters data as JSON-shaped values and writes the result to w.
@@ -78,13 +83,16 @@ func (p *FilterPrinter) Print(data interface{}) error {
 		return p.printJQ(normalized)
 	}
 	if err := p.tmpl.Execute(p.w, normalized); err != nil {
-		return filterFailedOnData("template", err)
+		return p.filterFailedOnData("template", err)
 	}
 	return nil
 }
 
-func filterFailedOnData(flag string, err error) error {
-	return fmt.Errorf("--%s failed on the data; the command itself had already run: %w", flag, err)
+func (p *FilterPrinter) filterFailedOnData(flag string, err error) error {
+	if p.afterCommand {
+		return fmt.Errorf("--%s failed on the data; the command itself had already run: %w", flag, err)
+	}
+	return fmt.Errorf("--%s failed on the data: %w", flag, err)
 }
 
 func (p *FilterPrinter) printJQ(data interface{}) error {
@@ -99,7 +107,7 @@ func (p *FilterPrinter) printJQ(data interface{}) error {
 			if errors.As(err, &halt) && halt.Value() == nil {
 				return nil
 			}
-			return filterFailedOnData("jq", err)
+			return p.filterFailedOnData("jq", err)
 		}
 		if err := writeJQValue(p.w, v); err != nil {
 			return err

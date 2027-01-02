@@ -360,7 +360,7 @@ func GetFormat() string {
 // compileOutputFilter parses --jq and --template once and keeps the result
 // for GetPrinter and printRaw. An explicitly empty flag is an error.
 func compileOutputFilter(cmd *cobra.Command) error {
-	if err := emptyOutputFilterError(filterFlagChanged(cmd, "jq"), filterFlagChanged(cmd, "template"), jqFilter, templateFilter); err != nil {
+	if err := emptyOutputFilterError(cmd.Flags().Changed("jq"), cmd.Flags().Changed("template"), jqFilter, templateFilter); err != nil {
 		compiledOutput = nil
 		return err
 	}
@@ -371,19 +371,6 @@ func compileOutputFilter(cmd *cobra.Command) error {
 	}
 	compiledOutput = f
 	return nil
-}
-
-func filterFlagChanged(cmd *cobra.Command, name string) bool {
-	if cmd == nil {
-		return false
-	}
-	if cmd.Flags().Changed(name) {
-		return true
-	}
-	if root := cmd.Root(); root != nil {
-		return root.PersistentFlags().Changed(name)
-	}
-	return false
 }
 
 func emptyOutputFilterError(jqChanged, tmplChanged bool, jq, tmpl string) error {
