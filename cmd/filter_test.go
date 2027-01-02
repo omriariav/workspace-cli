@@ -68,7 +68,7 @@ func TestGetPrinter_JQFiltersJSONShapeWithTextFormat(t *testing.T) {
 	if err := rootCmd.PersistentFlags().Set("jq", ".threads[].subject"); err != nil {
 		t.Fatal(err)
 	}
-	if err := compileOutputFilter(); err != nil {
+	if err := compileOutputFilter(rootCmd); err != nil {
 		t.Fatal(err)
 	}
 
@@ -97,7 +97,7 @@ func TestPrintRaw_JQFiltersRawJSON(t *testing.T) {
 	if err := rootCmd.PersistentFlags().Set("jq", ".messages[].id"); err != nil {
 		t.Fatal(err)
 	}
-	if err := compileOutputFilter(); err != nil {
+	if err := compileOutputFilter(rootCmd); err != nil {
 		t.Fatal(err)
 	}
 
@@ -156,5 +156,95 @@ func TestHandleIntrospection_JQFiltersSchema(t *testing.T) {
 	}
 	if got, want := strings.TrimSpace(out.String()), "gws gmail list"; got != want {
 		t.Errorf("filtered schema = %q, want %q", got, want)
+	}
+}
+
+func TestPersistentPreRunE_EmptyJQBeforeCommand(t *testing.T) {
+	isolateFlags(t, rootCmd.PersistentFlags())
+	cmd := findSubcommand(gmailCmd, "send")
+	if cmd == nil {
+		t.Fatal("gmail send command not found")
+	}
+	if err := rootCmd.PersistentFlags().Set("jq", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	oldStderr := os.Stderr
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = devnull
+	t.Cleanup(func() {
+		os.Stderr = oldStderr
+		_ = devnull.Close()
+	})
+
+	err = rootCmd.PersistentPreRunE(cmd, nil)
+	if err == nil {
+		t.Fatal("expected empty --jq to fail before the command runs")
+	}
+	var ue *usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected usageError, got %v", err)
+	}
+}
+
+func TestPersistentPreRunE_EmptyTemplateBeforeCommand(t *testing.T) {
+	isolateFlags(t, rootCmd.PersistentFlags())
+	cmd := findSubcommand(gmailCmd, "send")
+	if cmd == nil {
+		t.Fatal("gmail send command not found")
+	}
+	if err := rootCmd.PersistentFlags().Set("template", ""); err != nil {
+		t.Fatal(err)
+	}
+
+	oldStderr := os.Stderr
+	devnull, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Stderr = devnull
+	t.Cleanup(func() {
+		os.Stderr = oldStderr
+		_ = devnull.Close()
+	})
+
+	err = rootCmd.PersistentPreRunE(cmd, nil)
+	if err == nil {
+		t.Fatal("expected empty --template to fail before the command runs")
+	}
+	var ue *usageError
+	if !errors.As(err, &ue) {
+		t.Fatalf("expected usageError, got %v", err)
+	}
+}
+
+func TestHandleIntrospection_EmptyJQIsError(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--schema", "--jq", ""}, &out)
+	if !handled {
+		t.Fatal("expected --schema to be handled")
+	}
+	if err == nil {
+		t.Fatal("expected empty --jq to fail")
+	}
+	if out.Len() != 0 {
+		t.Errorf("schema leaked on empty filter: %q", out.String())
+	}
+}
+
+func TestHandleIntrospection_EmptyTemplateIsError(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--show-scopes", "--template", ""}, &out)
+	if !handled {
+		t.Fatal("expected --show-scopes to be handled")
+	}
+	if err == nil {
+		t.Fatal("expected empty --template to fail")
+	}
+	if out.Len() != 0 {
+		t.Errorf("scopes leaked on empty filter: %q", out.String())
 	}
 }

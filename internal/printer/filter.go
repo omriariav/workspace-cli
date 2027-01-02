@@ -58,29 +58,9 @@ func CompileFilter(jqSrc, tmplSrc string) (*CompiledFilter, error) {
 	}
 }
 
-// NewFilterPrinter wraps inner so Print filters data and PrintError stays
-// unchanged. Exactly one of jqSrc or tmplSrc must be non-empty.
-func NewFilterPrinter(inner Printer, w io.Writer, jqSrc, tmplSrc string) (*FilterPrinter, error) {
-	f, err := CompileFilter(jqSrc, tmplSrc)
-	if err != nil {
-		return nil, err
-	}
-	if f == nil {
-		return nil, fmt.Errorf("missing --jq or --template")
-	}
-	return WrapCompiledFilter(inner, w, f), nil
-}
-
 // WrapCompiledFilter applies an already compiled filter.
 func WrapCompiledFilter(inner Printer, w io.Writer, f *CompiledFilter) *FilterPrinter {
 	return &FilterPrinter{Printer: inner, w: w, jq: f.jq, tmpl: f.tmpl}
-}
-
-// ValidateFilter reports a parse error for --jq or --template without
-// running a command. Empty strings mean the flag is unset.
-func ValidateFilter(jqSrc, tmplSrc string) error {
-	_, err := CompileFilter(jqSrc, tmplSrc)
-	return err
 }
 
 // PrintTo filters data as JSON-shaped values and writes the result to w.
@@ -97,7 +77,14 @@ func (p *FilterPrinter) Print(data interface{}) error {
 	if p.jq != nil {
 		return p.printJQ(normalized)
 	}
-	return p.tmpl.Execute(p.w, normalized)
+	if err := p.tmpl.Execute(p.w, normalized); err != nil {
+		return filterFailedOnData("template", err)
+	}
+	return nil
+}
+
+func filterFailedOnData(flag string, err error) error {
+	return fmt.Errorf("--%s failed on the data; the command itself had already run: %w", flag, err)
 }
 
 func (p *FilterPrinter) printJQ(data interface{}) error {
@@ -112,7 +99,7 @@ func (p *FilterPrinter) printJQ(data interface{}) error {
 			if errors.As(err, &halt) && halt.Value() == nil {
 				return nil
 			}
-			return fmt.Errorf("jq: %w", err)
+			return filterFailedOnData("jq", err)
 		}
 		if err := writeJQValue(p.w, v); err != nil {
 			return err

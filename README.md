@@ -118,7 +118,7 @@ gws tasks lists
 
 Add `--format text` for human-readable output, or `--format yaml` for YAML.
 
-`--jq` and `--template` filter the same data that JSON output prints. Use one at a time. Strings print raw, other values as JSON, one per line. A bad filter fails before any Google call. `--format text` still filters that JSON data.
+`--jq` and `--template` filter the same data that JSON output prints. Use one at a time. Strings print raw, other values as JSON, one per line. A filter with wrong syntax stops before any Google call. A filter that fails on the data stops after the call, so the action, such as a sent mail, has already happened; do not repeat the command because of it. `--format text` still filters that JSON data.
 
 ```bash
 gws gmail list --max 5 --jq '.threads[].subject'

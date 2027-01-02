@@ -7,13 +7,22 @@ import (
 	"testing"
 )
 
-func TestFilterPrinter_JQStringRawAndJSONLines(t *testing.T) {
-	var out bytes.Buffer
-	inner := NewJSONPrinter(&out, &bytes.Buffer{})
-	p, err := NewFilterPrinter(inner, &out, ".threads[].subject", "")
+func mustFilterPrinter(t *testing.T, inner Printer, w *bytes.Buffer, jq, tmpl string) *FilterPrinter {
+	t.Helper()
+	f, err := CompileFilter(jq, tmpl)
 	if err != nil {
 		t.Fatal(err)
 	}
+	if f == nil {
+		t.Fatal("expected a compiled filter")
+	}
+	return WrapCompiledFilter(inner, w, f)
+}
+
+func TestFilterPrinter_JQStringRawAndJSONLines(t *testing.T) {
+	var out bytes.Buffer
+	inner := NewJSONPrinter(&out, &bytes.Buffer{})
+	p := mustFilterPrinter(t, inner, &out, ".threads[].subject", "")
 	data := map[string]interface{}{
 		"threads": []map[string]interface{}{
 			{"subject": "Hello"},
@@ -31,10 +40,7 @@ func TestFilterPrinter_JQStringRawAndJSONLines(t *testing.T) {
 
 func TestFilterPrinter_JQObjectPrintsJSON(t *testing.T) {
 	var out bytes.Buffer
-	p, err := NewFilterPrinter(NewNullPrinter(), &out, ".", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, ".", "")
 	if err := p.Print(map[string]interface{}{"count": 1}); err != nil {
 		t.Fatal(err)
 	}
@@ -45,10 +51,7 @@ func TestFilterPrinter_JQObjectPrintsJSON(t *testing.T) {
 
 func TestFilterPrinter_TemplateUsesJSONShape(t *testing.T) {
 	var out bytes.Buffer
-	p, err := NewFilterPrinter(NewNullPrinter(), &out, "", "{{range .events}}{{.summary}} at {{.start}}\n{{end}}")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, "", "{{range .events}}{{.summary}} at {{.start}}\n{{end}}")
 	data := map[string]interface{}{
 		"events": []map[string]interface{}{
 			{"summary": "Standup", "start": "2027-01-02T09:00:00Z"},
@@ -66,10 +69,7 @@ func TestFilterPrinter_TemplateUsesJSONShape(t *testing.T) {
 func TestFilterPrinter_PrintErrorUnfiltered(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	inner := NewJSONPrinter(&stdout, &stderr)
-	p, err := NewFilterPrinter(inner, &stdout, ".subject", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := mustFilterPrinter(t, inner, &stdout, ".subject", "")
 	printErr := p.PrintError(errors.New("boom"))
 	var printed *AlreadyPrintedError
 	if !errors.As(printErr, &printed) {
@@ -83,29 +83,30 @@ func TestFilterPrinter_PrintErrorUnfiltered(t *testing.T) {
 	}
 }
 
-func TestValidateFilter_RejectsBothAndInvalid(t *testing.T) {
-	if err := ValidateFilter(".", "{{.}}"); err == nil {
+func TestCompileFilter_RejectsBothAndInvalid(t *testing.T) {
+	if _, err := CompileFilter(".", "{{.}}"); err == nil {
 		t.Fatal("expected error when both filters are set")
 	}
-	if err := ValidateFilter("[", ""); err == nil {
+	if _, err := CompileFilter("[", ""); err == nil {
 		t.Fatal("expected error for invalid jq")
 	}
-	if err := ValidateFilter("", "{{"); err == nil {
+	if _, err := CompileFilter("", "{{"); err == nil {
 		t.Fatal("expected error for invalid template")
 	}
-	if err := ValidateFilter("", ""); err != nil {
+	f, err := CompileFilter("", "")
+	if err != nil {
 		t.Fatalf("empty filters: %v", err)
+	}
+	if f != nil {
+		t.Fatal("expected nil filter when both flags are unset")
 	}
 }
 
 func TestFilterPrinter_JQCannotReadEnv(t *testing.T) {
 	t.Setenv("GWS_FILTER_SECRET", "should-not-leak")
 	var out bytes.Buffer
-	p, err := NewFilterPrinter(NewNullPrinter(), &out, "env.GWS_FILTER_SECRET", "")
-	if err != nil {
-		t.Fatal(err)
-	}
-	err = p.Print(map[string]interface{}{})
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, "env.GWS_FILTER_SECRET", "")
+	err := p.Print(map[string]interface{}{})
 	if err == nil && strings.Contains(out.String(), "should-not-leak") {
 		t.Fatalf("filter read environment: %q", out.String())
 	}
@@ -121,10 +122,7 @@ func TestFilterPrinter_LargeWholeNumbersStayExact(t *testing.T) {
 	}
 
 	var tmplOut bytes.Buffer
-	tmpl, err := NewFilterPrinter(NewNullPrinter(), &tmplOut, "", "{{.storage_quota.limit}} {{.storage_quota.usage}} {{.id}}")
-	if err != nil {
-		t.Fatal(err)
-	}
+	tmpl := mustFilterPrinter(t, NewNullPrinter(), &tmplOut, "", "{{.storage_quota.limit}} {{.storage_quota.usage}} {{.id}}")
 	if err := tmpl.Print(data); err != nil {
 		t.Fatal(err)
 	}
@@ -133,10 +131,7 @@ func TestFilterPrinter_LargeWholeNumbersStayExact(t *testing.T) {
 	}
 
 	var jqOut bytes.Buffer
-	jq, err := NewFilterPrinter(NewNullPrinter(), &jqOut, "[.storage_quota.limit, .storage_quota.usage, .id]", "")
-	if err != nil {
-		t.Fatal(err)
-	}
+	jq := mustFilterPrinter(t, NewNullPrinter(), &jqOut, "[.storage_quota.limit, .storage_quota.usage, .id]", "")
 	if err := jq.Print(data); err != nil {
 		t.Fatal(err)
 	}
@@ -147,10 +142,7 @@ func TestFilterPrinter_LargeWholeNumbersStayExact(t *testing.T) {
 
 func TestFilterPrinter_TemplateMissingKeyInsideIf(t *testing.T) {
 	var out bytes.Buffer
-	p, err := NewFilterPrinter(NewNullPrinter(), &out, "", "{{range .events}}{{.summary}}{{if .location}} in {{.location}}{{end}}{{\"\\n\"}}{{end}}")
-	if err != nil {
-		t.Fatal(err)
-	}
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, "", "{{range .events}}{{.summary}}{{if .location}} in {{.location}}{{end}}{{\"\\n\"}}{{end}}")
 	data := map[string]interface{}{
 		"events": []map[string]interface{}{
 			{"summary": "Standup", "location": "Room 1"},
@@ -163,5 +155,60 @@ func TestFilterPrinter_TemplateMissingKeyInsideIf(t *testing.T) {
 	}
 	if got, want := out.String(), "Standup in Room 1\nLunch\nReview in Room 2\n"; got != want {
 		t.Errorf("got %q, want %q", got, want)
+	}
+}
+
+func TestFilterPrinter_JQFailOnDataNamesFilterAndPriorRun(t *testing.T) {
+	var out bytes.Buffer
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, `error("x")`, "")
+	err := p.Print(map[string]interface{}{"ok": true})
+	if err == nil {
+		t.Fatal("expected jq error on the data")
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("error is not one line: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "--jq") {
+		t.Errorf("error %q does not name --jq", err.Error())
+	}
+	if !strings.Contains(err.Error(), "the command itself had already run") {
+		t.Errorf("error %q does not say the command had already run", err.Error())
+	}
+}
+
+func TestFilterPrinter_TemplateFailOnDataNamesFilterAndPriorRun(t *testing.T) {
+	var out bytes.Buffer
+	p := mustFilterPrinter(t, NewNullPrinter(), &out, "", "{{.n.x}}")
+	err := p.Print(map[string]interface{}{"n": 1})
+	if err == nil {
+		t.Fatal("expected template error on the data")
+	}
+	if strings.Contains(err.Error(), "\n") {
+		t.Errorf("error is not one line: %q", err.Error())
+	}
+	if !strings.Contains(err.Error(), "--template") {
+		t.Errorf("error %q does not name --template", err.Error())
+	}
+	if !strings.Contains(err.Error(), "the command itself had already run") {
+		t.Errorf("error %q does not say the command had already run", err.Error())
+	}
+}
+
+type errWriter struct{}
+
+func (errWriter) Write([]byte) (int, error) {
+	return 0, errors.New("write failed")
+}
+
+func TestFilterPrinter_WriterError(t *testing.T) {
+	f, err := CompileFilter(".", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := WrapCompiledFilter(NewNullPrinter(), errWriter{}, f)
+	if err := p.Print(map[string]interface{}{"ok": true}); err == nil {
+		t.Fatal("expected writer error")
+	} else if !strings.Contains(err.Error(), "write failed") {
+		t.Errorf("got %q, want writer error", err.Error())
 	}
 }

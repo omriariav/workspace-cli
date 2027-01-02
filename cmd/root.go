@@ -57,7 +57,7 @@ Each gws process has its own limit. Separate processes do not share it.`,
 		executedCmd = cmd
 		// Reject a bad --jq or --template before confirmation, auth, or
 		// any Google call, including commands that change data.
-		if err := compileOutputFilter(); err != nil {
+		if err := compileOutputFilter(cmd); err != nil {
 			return usageErrorf("%s", err)
 		}
 		rate, _ := cmd.Flags().GetString("rate-limit")
@@ -358,14 +358,41 @@ func GetFormat() string {
 }
 
 // compileOutputFilter parses --jq and --template once and keeps the result
-// for GetPrinter and printRaw.
-func compileOutputFilter() error {
+// for GetPrinter and printRaw. An explicitly empty flag is an error.
+func compileOutputFilter(cmd *cobra.Command) error {
+	if err := emptyOutputFilterError(filterFlagChanged(cmd, "jq"), filterFlagChanged(cmd, "template"), jqFilter, templateFilter); err != nil {
+		compiledOutput = nil
+		return err
+	}
 	f, err := printer.CompileFilter(jqFilter, templateFilter)
 	if err != nil {
 		compiledOutput = nil
 		return err
 	}
 	compiledOutput = f
+	return nil
+}
+
+func filterFlagChanged(cmd *cobra.Command, name string) bool {
+	if cmd == nil {
+		return false
+	}
+	if cmd.Flags().Changed(name) {
+		return true
+	}
+	if root := cmd.Root(); root != nil {
+		return root.PersistentFlags().Changed(name)
+	}
+	return false
+}
+
+func emptyOutputFilterError(jqChanged, tmplChanged bool, jq, tmpl string) error {
+	if jqChanged && jq == "" {
+		return fmt.Errorf("--jq requires a non-empty filter")
+	}
+	if tmplChanged && tmpl == "" {
+		return fmt.Errorf("--template requires a non-empty filter")
+	}
 	return nil
 }
 

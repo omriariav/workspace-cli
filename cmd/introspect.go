@@ -123,9 +123,12 @@ func handleIntrospection(root *cobra.Command, args []string, out io.Writer) (boo
 	// flag. Parsing happens on a throwaway flag set that mirrors the
 	// command's flags, leaving the command's own flag state untouched for
 	// the normal execution path.
-	wantSchema, wantScopes, jq, tmpl, ok := parseIntrospectionFlags(cmd, rest)
+	wantSchema, wantScopes, jq, tmpl, jqChanged, tmplChanged, ok := parseIntrospectionFlags(cmd, rest)
 	if !ok || (!wantSchema && !wantScopes) {
 		return false, nil
+	}
+	if err := emptyOutputFilterError(jqChanged, tmplChanged, jq, tmpl); err != nil {
+		return true, usageErrorf("%s", err)
 	}
 
 	result := map[string]interface{}{}
@@ -432,7 +435,7 @@ func (d *discardValue) IsBoolFlag() bool { return d.typ == "bool" }
 // definitions and reports whether --schema / --show-scopes were set. ok is
 // false when the arguments do not parse; normal execution then reports
 // the error.
-func parseIntrospectionFlags(cmd *cobra.Command, args []string) (schema, scopes bool, jq, tmpl string, ok bool) {
+func parseIntrospectionFlags(cmd *cobra.Command, args []string) (schema, scopes bool, jq, tmpl string, jqChanged, tmplChanged, ok bool) {
 	fs := pflag.NewFlagSet("introspection", pflag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	fs.Usage = func() {}
@@ -463,7 +466,7 @@ func parseIntrospectionFlags(cmd *cobra.Command, args []string) (schema, scopes 
 	}
 
 	if err := fs.Parse(args); err != nil {
-		return false, false, "", "", false
+		return false, false, "", "", false, false, false
 	}
-	return schema, scopes, jq, tmpl, true
+	return schema, scopes, jq, tmpl, fs.Changed("jq"), fs.Changed("template"), true
 }
