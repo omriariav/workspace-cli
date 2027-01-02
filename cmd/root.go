@@ -21,9 +21,11 @@ import (
 )
 
 var (
-	cfgFile string
-	format  string
-	quiet   bool
+	cfgFile        string
+	format         string
+	quiet          bool
+	jqFilter       string
+	templateFilter string
 
 	// executedCmd is the command Cobra dispatched to, recorded in
 	// PersistentPreRunE so post-run diagnostics (scope hints) know which
@@ -52,6 +54,11 @@ Each gws process has its own limit. Separate processes do not share it.`,
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		executedCmd = cmd
+		// Reject a bad --jq or --template before confirmation, auth, or
+		// any Google call, including commands that change data.
+		if err := printer.ValidateFilter(jqFilter, templateFilter); err != nil {
+			return usageErrorf("%s", err)
+		}
 		rate, _ := cmd.Flags().GetString("rate-limit")
 		if err := client.ConfigureRateLimit(rate, cmd.Flags().Changed("rate-limit")); err != nil {
 			return usageErrorf("%s", err)
@@ -260,6 +267,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is ~/.config/gws/config.yaml)")
 	rootCmd.PersistentFlags().StringVar(&format, "format", "json", "output format: json, text, or yaml")
 	rootCmd.PersistentFlags().BoolVar(&quiet, "quiet", false, "suppress output (useful for scripted actions)")
+	rootCmd.PersistentFlags().StringVar(&jqFilter, "jq", "", "filter JSON output with a jq expression")
+	rootCmd.PersistentFlags().StringVar(&templateFilter, "template", "", "format JSON output with a Go template")
 
 	rootCmd.PersistentFlags().String("rate-limit", "", "space Google API requests across this process (N/s or N/m, e.g. 5/s)")
 	rootCmd.PersistentFlags().String("access-token", "", "use an externally managed OAuth access token (prefer the GWS_ACCESS_TOKEN env var; a flag value is visible in process listings)")
@@ -347,14 +356,38 @@ func GetFormat() string {
 	return viper.GetString("format")
 }
 
+// outputFilter returns the --jq and --template flag values.
+func outputFilter() (string, string) {
+	return jqFilter, templateFilter
+}
+
 // GetPrinter returns a Printer based on current flags.
 // Returns NullPrinter when --quiet is set, otherwise the format-appropriate printer.
+// --jq or --template wraps that printer and filters the JSON-shaped data.
 func GetPrinter() printer.Printer {
 	if quiet {
 		return printer.NewNullPrinter()
 	}
-	return &hintingPrinter{Printer: printer.New(os.Stdout, GetFormat())}
+	inner := &hintingPrinter{Printer: printer.New(os.Stdout, GetFormat())}
+	jq, tmpl := outputFilter()
+	if jq == "" && tmpl == "" {
+		return inner
+	}
+	fp, err := printer.NewFilterPrinter(inner, os.Stdout, jq, tmpl)
+	if err != nil {
+		return &filterErrorPrinter{Printer: inner, err: err}
+	}
+	return fp
 }
+
+// filterErrorPrinter fails Print when the filter could not be compiled.
+// PersistentPreRunE already rejects that case; this keeps GetPrinter fail-closed.
+type filterErrorPrinter struct {
+	printer.Printer
+	err error
+}
+
+func (p *filterErrorPrinter) Print(interface{}) error { return p.err }
 
 // hintingPrinter adds the read-only scope hint to an insufficient-scope
 // error before it is printed, so the hint is part of the one structured
