@@ -62,7 +62,7 @@ See [ROADMAP.md](ROADMAP.md) for planned features. Remaining items:
 - Gmail: Settings API — vacation, filters, forwarding, send-as (#104)
 - Classroom: courses, assignments, submissions (#121)
 - Apps Script: list, get, run (#122)
-- Infrastructure: keychain storage, multi-account, Homebrew, jq filtering
+- Infrastructure: keychain storage, multi-account, Homebrew
 
 ## Implementation Patterns
 
