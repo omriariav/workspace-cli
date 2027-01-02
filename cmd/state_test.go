@@ -58,6 +58,7 @@ func isolateFlags(t *testing.T, flags *pflag.FlagSet) func() {
 	t.Cleanup(func() {
 		restoreFlags()
 		*flags = original
+		compiledOutput = nil
 	})
 	*flags = *local
 	return func() {

@@ -29,6 +29,13 @@ func TestRootCommand_Flags(t *testing.T) {
 	if quietFlag.DefValue != "false" {
 		t.Errorf("expected --quiet default to be 'false', got '%s'", quietFlag.DefValue)
 	}
+
+	if rootCmd.PersistentFlags().Lookup("jq") == nil {
+		t.Fatal("expected --jq flag to exist")
+	}
+	if rootCmd.PersistentFlags().Lookup("template") == nil {
+		t.Fatal("expected --template flag to exist")
+	}
 }
 
 func TestGetPrinter_QuietMode(t *testing.T) {

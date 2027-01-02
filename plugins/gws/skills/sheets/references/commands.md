@@ -12,6 +12,8 @@ Complete flag and option reference for `gws sheets` commands — 41 commands tot
 | `--format` | string | `json` | Output format: `json`, `yaml`, or `text` |
 | `--rate-limit` | string | off | Space Google API requests per process, in requests per second (`N/s`) or minute (`N/m`) |
 | `--quiet` | bool | `false` | Suppress output (useful for scripted actions) |
+| `--jq` | string | | Filter JSON output with a jq expression |
+| `--template` | string | | Format JSON output with a Go template |
 
 ## Range Format Reference
 

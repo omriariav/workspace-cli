@@ -21,9 +21,12 @@ import (
 )
 
 var (
-	cfgFile string
-	format  string
-	quiet   bool
+	cfgFile        string
+	format         string
+	quiet          bool
+	jqFilter       string
+	templateFilter string
+	compiledOutput *printer.CompiledFilter
 
 	// executedCmd is the command Cobra dispatched to, recorded in
 	// PersistentPreRunE so post-run diagnostics (scope hints) know which
@@ -52,6 +55,11 @@ Each gws process has its own limit. Separate processes do not share it.`,
 	SilenceUsage:  true,
 	PersistentPreRunE: func(cmd *cobra.Command, args []string) error {
 		executedCmd = cmd
+		// Reject a bad --jq or --template before confirmation, auth, or
+		// any Google call, including commands that change data.
+		if err := compileOutputFilter(cmd); err != nil {
+			return usageErrorf("%s", err)
+		}
 		rate, _ := cmd.Flags().GetString("rate-limit")
 		if err := client.ConfigureRateLimit(rate, cmd.Flags().Changed("rate-limit")); err != nil {
 			return usageErrorf("%s", err)
@@ -260,6 +268,8 @@ func init() {
 	rootCmd.PersistentFlags().StringVar(&cfgFile, "config", "", "config file (default is ~/.config/gws/config.yaml)")
 	rootCmd.PersistentFlags().StringVar(&format, "format", "json", "output format: json, text, or yaml")
 	rootCmd.PersistentFlags().BoolVar(&quiet, "quiet", false, "suppress output (useful for scripted actions)")
+	rootCmd.PersistentFlags().StringVar(&jqFilter, "jq", "", "filter JSON output with a jq expression")
+	rootCmd.PersistentFlags().StringVar(&templateFilter, "template", "", "format JSON output with a Go template")
 
 	rootCmd.PersistentFlags().String("rate-limit", "", "space Google API requests across this process (N/s or N/m, e.g. 5/s)")
 	rootCmd.PersistentFlags().String("access-token", "", "use an externally managed OAuth access token (prefer the GWS_ACCESS_TOKEN env var; a flag value is visible in process listings)")
@@ -347,13 +357,44 @@ func GetFormat() string {
 	return viper.GetString("format")
 }
 
+// compileOutputFilter parses --jq and --template once and keeps the result
+// for GetPrinter and printRaw. An explicitly empty flag is an error.
+func compileOutputFilter(cmd *cobra.Command) error {
+	if err := emptyOutputFilterError(cmd.Flags().Changed("jq"), cmd.Flags().Changed("template"), jqFilter, templateFilter); err != nil {
+		compiledOutput = nil
+		return err
+	}
+	f, err := printer.CompileFilter(jqFilter, templateFilter)
+	if err != nil {
+		compiledOutput = nil
+		return err
+	}
+	compiledOutput = f
+	return nil
+}
+
+func emptyOutputFilterError(jqChanged, tmplChanged bool, jq, tmpl string) error {
+	if jqChanged && jq == "" {
+		return fmt.Errorf("--jq requires a non-empty filter")
+	}
+	if tmplChanged && tmpl == "" {
+		return fmt.Errorf("--template requires a non-empty filter")
+	}
+	return nil
+}
+
 // GetPrinter returns a Printer based on current flags.
 // Returns NullPrinter when --quiet is set, otherwise the format-appropriate printer.
+// --jq or --template wraps that printer and filters the JSON-shaped data.
 func GetPrinter() printer.Printer {
 	if quiet {
 		return printer.NewNullPrinter()
 	}
-	return &hintingPrinter{Printer: printer.New(os.Stdout, GetFormat())}
+	inner := &hintingPrinter{Printer: printer.New(os.Stdout, GetFormat())}
+	if compiledOutput == nil {
+		return inner
+	}
+	return printer.WrapCompiledFilter(inner, os.Stdout, compiledOutput)
 }
 
 // hintingPrinter adds the read-only scope hint to an insufficient-scope

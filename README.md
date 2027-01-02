@@ -69,7 +69,7 @@ Google publishes two Workspace command-line tools of its own, and one of them sh
 ## Features: Gmail CLI, Google Drive CLI, Google Calendar CLI, and more
 
 - **14 Google services** — Gmail, Calendar, Drive, Docs, Sheets, Slides, Tasks, Chat, Contacts, Groups, Keep, Forms, Workspace Events, Custom Search.
-- **Scriptable output** — `--format json` (default), `--format yaml`, `--format text` for human-readable tables, or `--quiet` to suppress output.
+- **Scriptable output** — `--format json` (default), `--format yaml`, `--format text` for human-readable tables, `--jq` or `--template` to filter the JSON data, or `--quiet` to suppress output.
 - **OAuth2 + PKCE** — Secure browser-based auth with automatic token refresh and `0600` file permissions.
 - **Single auth flow** — Choose services with `--services` or config. The default covers all services and excludes permanent Gmail deletion.
 - **Least-privilege options** — read-only login, per-command scope and schema introspection, and an opt-in confirmation gate for commands that send, share, or delete.
@@ -117,6 +117,13 @@ gws tasks lists
 ```
 
 Add `--format text` for human-readable output, or `--format yaml` for YAML.
+
+`--jq` and `--template` filter the same data that JSON output prints. Use one at a time. Strings print raw, other values as JSON, one per line. A filter with wrong syntax stops before any Google call. A filter that fails on the data stops after the call, so the action, such as a sent mail, has already happened; do not repeat the command because of it. `--format text` still filters that JSON data.
+
+```bash
+gws gmail list --max 5 --jq '.threads[].subject'
+gws calendar events --template '{{range .events}}{{.summary}} at {{.start}}{{"\n"}}{{end}}'
+```
 
 ### Limit Google API requests
 

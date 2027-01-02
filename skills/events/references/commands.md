@@ -13,6 +13,8 @@ All commands accept the standard `gws` global flags:
 | `--format <fmt>` | Output format: `json`, `yaml`, or `text` (default `json`) |
 | `--rate-limit <rate>` | Space Google API requests per process, in requests per second (`N/s`) or minute (`N/m`). Off by default. |
 | `--quiet` | Suppress output |
+| `--jq` | Filter JSON output with a jq expression |
+| `--template` | Format JSON output with a Go template |
 | `--config <path>` | Alternate config file |
 
 Subscription IDs may be passed bare (`abc123`) or as the full resource name

@@ -23,6 +23,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/spf13/cobra"
 )
 
@@ -80,6 +81,9 @@ func parseParams(cmd *cobra.Command) (map[string]interface{}, error) {
 func printRaw(v interface{}) error {
 	if quiet {
 		return nil
+	}
+	if compiledOutput != nil {
+		return printer.WrapCompiledFilter(printer.NewNullPrinter(), os.Stdout, compiledOutput).Print(v)
 	}
 	return writeRaw(os.Stdout, v)
 }
