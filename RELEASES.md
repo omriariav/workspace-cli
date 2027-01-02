@@ -1,5 +1,15 @@
 # Releases
 
+## v1.48.0
+
+**Filter JSON output with `--jq` or `--template`**
+
+- **Output filters** ([#261](https://github.com/omriariav/workspace-cli/pull/261), completes [#117](https://github.com/omriariav/workspace-cli/issues/117)). Filter command output with `--jq` or `--template`. Wrong syntax or an empty filter stops before any call to Google. When a filter fails on the data, the error says whether the command itself had already run.
+
+**Upgrade notes**
+
+- `--jq` and `--template` are new global flags. Use one at a time. Commands without them print as before. There are no new permissions.
+
 ## v1.47.1
 
 **Google's rule for AI agents, and clearer skills**

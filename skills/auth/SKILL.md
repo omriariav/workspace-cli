@@ -1,6 +1,6 @@
 ---
 name: gws-auth
-version: 1.47.1
+version: 1.48.0
 description: "Google Workspace CLI authentication setup and management. Use when users need to set up OAuth credentials, authenticate with Google APIs, or troubleshoot authentication issues. Triggers: gws auth, google workspace setup, oauth, credentials, client id, api setup."
 metadata:
   short-description: Google Workspace CLI authentication

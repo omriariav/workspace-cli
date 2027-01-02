@@ -1,6 +1,6 @@
 ---
 name: gws-sheets
-version: 1.47.1
+version: 1.48.0
 description: "Google Sheets CLI operations via gws. Use when users need to read, write, or manage Google Sheets spreadsheets including cell values, rows, columns, sheets, sorting, merging, formatting, data validation, dropdowns, and find-replace. Triggers: sheets, spreadsheet, google sheets, cells, rows, columns, formulas, formatting."
 metadata:
   short-description: Google Sheets CLI operations

@@ -54,7 +54,7 @@ go run ./cmd/gws    # or go run .
 
 ## Current Version
 
-**v1.47.1** - The README explains Google's rule for AI agents. The skills document request limits, Search quota errors and invalid Slides style ranges.
+**v1.48.0** - Commands can filter JSON output with `--jq` or `--template`.
 
 ## Roadmap
 
