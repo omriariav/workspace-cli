@@ -68,6 +68,9 @@ func TestGetPrinter_JQFiltersJSONShapeWithTextFormat(t *testing.T) {
 	if err := rootCmd.PersistentFlags().Set("jq", ".threads[].subject"); err != nil {
 		t.Fatal(err)
 	}
+	if err := compileOutputFilter(); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := captureStdout(t, func() error {
 		return GetPrinter().Print(map[string]interface{}{
@@ -94,6 +97,9 @@ func TestPrintRaw_JQFiltersRawJSON(t *testing.T) {
 	if err := rootCmd.PersistentFlags().Set("jq", ".messages[].id"); err != nil {
 		t.Fatal(err)
 	}
+	if err := compileOutputFilter(); err != nil {
+		t.Fatal(err)
+	}
 
 	out, err := captureStdout(t, func() error {
 		return printRaw(&gmail.ListMessagesResponse{
@@ -114,11 +120,41 @@ func TestPrintRaw_WithoutFilterKeepsIndentedJSON(t *testing.T) {
 	quiet = false
 	t.Cleanup(func() { quiet = origQuiet })
 
-	var buf bytes.Buffer
-	if err := writeRaw(&buf, map[string]string{"id": "m1"}); err != nil {
+	out, err := captureStdout(t, func() error {
+		return printRaw(map[string]string{"id": "m1"})
+	})
+	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(buf.String(), "\n") {
-		t.Errorf("expected indented raw JSON, got %q", buf.String())
+	if !strings.Contains(out, "\n") {
+		t.Errorf("expected indented raw JSON, got %q", out)
+	}
+}
+
+func TestHandleIntrospection_InvalidJQIsError(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--schema", "--jq", "["}, &out)
+	if !handled {
+		t.Fatal("expected --schema to be handled")
+	}
+	if err == nil {
+		t.Fatal("expected invalid --jq to fail")
+	}
+	if out.Len() != 0 {
+		t.Errorf("schema leaked on bad filter: %q", out.String())
+	}
+}
+
+func TestHandleIntrospection_JQFiltersSchema(t *testing.T) {
+	var out bytes.Buffer
+	handled, err := handleIntrospection(rootCmd, []string{"gmail", "list", "--schema", "--jq", ".command"}, &out)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !handled {
+		t.Fatal("expected --schema to be handled")
+	}
+	if got, want := strings.TrimSpace(out.String()), "gws gmail list"; got != want {
+		t.Errorf("filtered schema = %q, want %q", got, want)
 	}
 }

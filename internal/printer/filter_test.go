@@ -110,3 +110,58 @@ func TestFilterPrinter_JQCannotReadEnv(t *testing.T) {
 		t.Fatalf("filter read environment: %q", out.String())
 	}
 }
+
+func TestFilterPrinter_LargeWholeNumbersStayExact(t *testing.T) {
+	data := map[string]interface{}{
+		"storage_quota": map[string]interface{}{
+			"limit": int64(16106127360),
+			"usage": int64(1234567),
+		},
+		"id": int64(9007199254740993),
+	}
+
+	var tmplOut bytes.Buffer
+	tmpl, err := NewFilterPrinter(NewNullPrinter(), &tmplOut, "", "{{.storage_quota.limit}} {{.storage_quota.usage}} {{.id}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := tmpl.Print(data); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := tmplOut.String(), "16106127360 1234567 9007199254740993"; got != want {
+		t.Errorf("template output = %q, want %q", got, want)
+	}
+
+	var jqOut bytes.Buffer
+	jq, err := NewFilterPrinter(NewNullPrinter(), &jqOut, "[.storage_quota.limit, .storage_quota.usage, .id]", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := jq.Print(data); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := strings.TrimSpace(jqOut.String()), "[16106127360,1234567,9007199254740993]"; got != want {
+		t.Errorf("jq output = %q, want %q", got, want)
+	}
+}
+
+func TestFilterPrinter_TemplateMissingKeyInsideIf(t *testing.T) {
+	var out bytes.Buffer
+	p, err := NewFilterPrinter(NewNullPrinter(), &out, "", "{{range .events}}{{.summary}}{{if .location}} in {{.location}}{{end}}{{\"\\n\"}}{{end}}")
+	if err != nil {
+		t.Fatal(err)
+	}
+	data := map[string]interface{}{
+		"events": []map[string]interface{}{
+			{"summary": "Standup", "location": "Room 1"},
+			{"summary": "Lunch"},
+			{"summary": "Review", "location": "Room 2"},
+		},
+	}
+	if err := p.Print(data); err != nil {
+		t.Fatal(err)
+	}
+	if got, want := out.String(), "Standup in Room 1\nLunch\nReview in Room 2\n"; got != want {
+		t.Errorf("got %q, want %q", got, want)
+	}
+}

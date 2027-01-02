@@ -23,7 +23,6 @@ import (
 	"os"
 	"strings"
 
-	"github.com/omriariav/workspace-cli/internal/printer"
 	"github.com/spf13/cobra"
 )
 
@@ -82,13 +81,8 @@ func printRaw(v interface{}) error {
 	if quiet {
 		return nil
 	}
-	jq, tmpl := outputFilter()
-	if jq != "" || tmpl != "" {
-		fp, err := printer.NewFilterPrinter(printer.NewNullPrinter(), os.Stdout, jq, tmpl)
-		if err != nil {
-			return err
-		}
-		return fp.Print(v)
+	if compiledOutput != nil {
+		return compiledOutput.PrintTo(os.Stdout, v)
 	}
 	return writeRaw(os.Stdout, v)
 }

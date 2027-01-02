@@ -26,6 +26,7 @@ var (
 	quiet          bool
 	jqFilter       string
 	templateFilter string
+	compiledOutput *printer.CompiledFilter
 
 	// executedCmd is the command Cobra dispatched to, recorded in
 	// PersistentPreRunE so post-run diagnostics (scope hints) know which
@@ -56,7 +57,7 @@ Each gws process has its own limit. Separate processes do not share it.`,
 		executedCmd = cmd
 		// Reject a bad --jq or --template before confirmation, auth, or
 		// any Google call, including commands that change data.
-		if err := printer.ValidateFilter(jqFilter, templateFilter); err != nil {
+		if err := compileOutputFilter(); err != nil {
 			return usageErrorf("%s", err)
 		}
 		rate, _ := cmd.Flags().GetString("rate-limit")
@@ -356,9 +357,16 @@ func GetFormat() string {
 	return viper.GetString("format")
 }
 
-// outputFilter returns the --jq and --template flag values.
-func outputFilter() (string, string) {
-	return jqFilter, templateFilter
+// compileOutputFilter parses --jq and --template once and keeps the result
+// for GetPrinter and printRaw.
+func compileOutputFilter() error {
+	f, err := printer.CompileFilter(jqFilter, templateFilter)
+	if err != nil {
+		compiledOutput = nil
+		return err
+	}
+	compiledOutput = f
+	return nil
 }
 
 // GetPrinter returns a Printer based on current flags.
@@ -369,25 +377,11 @@ func GetPrinter() printer.Printer {
 		return printer.NewNullPrinter()
 	}
 	inner := &hintingPrinter{Printer: printer.New(os.Stdout, GetFormat())}
-	jq, tmpl := outputFilter()
-	if jq == "" && tmpl == "" {
+	if compiledOutput == nil {
 		return inner
 	}
-	fp, err := printer.NewFilterPrinter(inner, os.Stdout, jq, tmpl)
-	if err != nil {
-		return &filterErrorPrinter{Printer: inner, err: err}
-	}
-	return fp
+	return printer.WrapCompiledFilter(inner, os.Stdout, compiledOutput)
 }
-
-// filterErrorPrinter fails Print when the filter could not be compiled.
-// PersistentPreRunE already rejects that case; this keeps GetPrinter fail-closed.
-type filterErrorPrinter struct {
-	printer.Printer
-	err error
-}
-
-func (p *filterErrorPrinter) Print(interface{}) error { return p.err }
 
 // hintingPrinter adds the read-only scope hint to an insufficient-scope
 // error before it is printed, so the hint is part of the one structured
